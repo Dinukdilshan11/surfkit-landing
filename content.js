@@ -817,7 +817,8 @@
           chrome.storage.local.get(['surfkit_session', 'isExplicitSignOut'], function (st) {
             try {
               if (chrome.runtime && chrome.runtime.lastError) return;
-              if (st && !st.isExplicitSignOut && st.surfkit_session && st.surfkit_session.access_token) {
+              const pageHasToken = Boolean(localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token'));
+              if (!pageHasToken && st && !st.isExplicitSignOut && st.surfkit_session && st.surfkit_session.access_token && st.surfkit_session.refresh_token) {
                 window.postMessage({
                   type: 'SURFKIT_SET_SESSION_FROM_EXTENSION',
                   session: st.surfkit_session

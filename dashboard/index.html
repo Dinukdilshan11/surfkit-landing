@@ -4018,13 +4018,20 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('message', async (ev) => {
           try {
             if (!ev || !ev.data) return;
-            if (ev.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && ev.data.session && ev.data.session.access_token) {
+            if (ev.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && ev.data.session && ev.data.session.access_token && ev.data.session.refresh_token) {
               try {
+                // Never overwrite or re-setSession if the dashboard already holds an active session for this user
+                const existingRes = await supabaseClient.auth.getSession();
+                const existingSession = existingRes && existingRes.data ? existingRes.data.session : null;
+                const incomingUserId = ev.data.session.user && ev.data.session.user.id ? ev.data.session.user.id : null;
+                if (existingSession && existingSession.access_token && (!incomingUserId || (existingSession.user && existingSession.user.id === incomingUserId))) {
+                  return;
+                }
                 const r = await supabaseClient.auth.setSession({
                   access_token: ev.data.session.access_token,
-                  refresh_token: ev.data.session.refresh_token || ''
+                  refresh_token: ev.data.session.refresh_token
                 });
-                if (r && r.data && r.data.session) {
+                if (r && !r.error && r.data && r.data.session) {
                   await handleAuthenticatedSession(r.data.session, { closeModal: true, cleanAuthParam: true, forceFetch: true });
                 }
               } catch (_) {}
@@ -4039,11 +4046,15 @@ document.addEventListener('DOMContentLoaded', () => {
           try {
             if (e && e.key === 'sb-kpvrewhmnrifsnkgswdt-auth-token') {
               if (e.newValue) {
-                initSupabaseAuth().then((u) => {
-                  if (u && typeof loadDataFromSupabase === 'function') loadDataFromSupabase();
-                }).catch(() => {});
+                if (!currentUser || !currentUser.id) {
+                  initSupabaseAuth().then((u) => {
+                    if (u && typeof loadDataFromSupabase === 'function') loadDataFromSupabase();
+                  }).catch(() => {});
+                }
               } else if (currentUser) {
-                handleSignOut();
+                supabaseClient.auth.getSession().then(({ data }) => {
+                  if (!data || !data.session) handleSignOut();
+                }).catch(() => {});
               }
             }
           } catch (_) {}
@@ -4055,12 +4066,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const msg = ev && ev.data ? ev.data : null;
                 if (!msg) return;
                 if (msg.type === 'AUTH_SESSION_SYNC' && msg.session && msg.session.user) {
+                  if (currentUser && currentUser.id === msg.session.user.id) return;
                   if (msg.session.access_token && msg.session.refresh_token && supabaseClient.auth && typeof supabaseClient.auth.setSession === 'function') {
                     try {
-                      await supabaseClient.auth.setSession({
-                        access_token: msg.session.access_token,
-                        refresh_token: msg.session.refresh_token
-                      });
+                      const existingRes = await supabaseClient.auth.getSession();
+                      if (!existingRes?.data?.session?.access_token) {
+                        await supabaseClient.auth.setSession({
+                          access_token: msg.session.access_token,
+                          refresh_token: msg.session.refresh_token
+                        });
+                      }
                     } catch (_) {}
                   }
                   await handleAuthenticatedSession(msg.session, {
@@ -4232,16 +4247,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function syncCurrentDeviceSession() {
-      if (!supabaseClient || !currentUser) return;
+      if (!supabaseClient || !currentUser || !currentUser.id) return;
       try {
+        window.__surfkitMissingTables = window.__surfkitMissingTables || {};
+        if (window.__surfkitMissingTables.devices) return;
         const env = detectClientEnvironment();
-        const { data: existingDevices } = await supabaseClient
+        const { data: existingDevices, error: devSelectErr } = await supabaseClient
           .from('devices')
           .select('*')
           .eq('user_id', currentUser.id);
 
-        const currentDevice = existingDevices?.find(d => d.is_current === true) 
-          || existingDevices?.find(d => d.name === env.name);
+        if (devSelectErr) {
+          const msg = String(devSelectErr.message || devSelectErr.code || '');
+          if (devSelectErr.code === 'PGRST205' || devSelectErr.code === '42P01' || msg.includes('404')) {
+            window.__surfkitMissingTables.devices = true;
+          }
+          return;
+        }
+
+        const currentDevice = (existingDevices || []).find(d => d.is_current === true)
+          || (existingDevices || []).find(d => d.name === env.name);
 
         if (currentDevice) {
           await supabaseClient
@@ -4251,8 +4276,7 @@ document.addEventListener('DOMContentLoaded', () => {
               platform: env.platform,
               ip_address: env.ip,
               status: 'active',
-              is_current: true,
-              last_active: new Date().toISOString()
+              is_current: true
             })
             .eq('id', currentDevice.id);
 
@@ -4262,7 +4286,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await supabaseClient.from('devices').delete().eq('id', dup.id);
           }
         } else {
-          await supabaseClient
+          const { error: insErr } = await supabaseClient
             .from('devices')
             .insert({
               user_id: currentUser.id,
@@ -4270,9 +4294,17 @@ document.addEventListener('DOMContentLoaded', () => {
               platform: env.platform,
               ip_address: env.ip,
               status: 'active',
-              is_current: true,
-              last_active: new Date().toISOString()
+              is_current: true
             });
+          if (insErr) {
+            await supabaseClient
+              .from('devices')
+              .insert({
+                user_id: currentUser.id,
+                name: env.name,
+                status: 'active'
+              });
+          }
         }
       } catch (e) {
         console.warn('Current device session sync warning:', e);
@@ -4491,20 +4523,27 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // 2. Devices (Dynamic Supabase query - Deduplicated, Active device only)
+        window.__surfkitMissingTables = window.__surfkitMissingTables || {};
         let devRows = [];
-        try {
-          const { data: fetchedDevs, error: devErr } = await supabaseClient
-            .from('devices')
-            .select('*')
-            .eq('user_id', currentUser.id)
-            .eq('status', 'active')
-            .order('is_current', { ascending: false })
-            .order('last_active', { ascending: false });
-          if (!devErr && Array.isArray(fetchedDevs)) {
-            devRows = fetchedDevs;
+        if (!window.__surfkitMissingTables.devices) {
+          try {
+            const { data: fetchedDevs, error: devErr } = await supabaseClient
+              .from('devices')
+              .select('*')
+              .eq('user_id', currentUser.id);
+            if (devErr) {
+              const msg = String(devErr.message || devErr.code || '');
+              if (devErr.code === 'PGRST205' || devErr.code === '42P01' || msg.includes('404')) {
+                window.__surfkitMissingTables.devices = true;
+              }
+            } else if (Array.isArray(fetchedDevs)) {
+              devRows = fetchedDevs
+                .filter(d => !d.status || d.status === 'active')
+                .sort((a, b) => (b.is_current ? 1 : 0) - (a.is_current ? 1 : 0));
+            }
+          } catch (devCatchErr) {
+            console.warn('Devices table query notice:', devCatchErr);
           }
-        } catch (devCatchErr) {
-          console.warn('Devices table query notice:', devCatchErr);
         }
 
         const seenNames = new Set();
@@ -4543,17 +4582,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 3. Pulse Spins Query (Real Activity Ledger Single Source of Truth)
         let spinRows = [];
-        try {
-          const { data, error } = await supabaseClient
-            .from('pulse_spins')
-            .select('*')
-            .eq('user_id', currentUser.id)
-            .order('spun_at', { ascending: false });
-          if (!error && data) {
-            spinRows = data;
+        if (!window.__surfkitMissingTables.pulse_spins) {
+          try {
+            const { data, error } = await supabaseClient
+              .from('pulse_spins')
+              .select('*')
+              .eq('user_id', currentUser.id);
+            if (error) {
+              const msg = String(error.message || error.code || '');
+              if (error.code === 'PGRST205' || error.code === '42P01' || msg.includes('404')) {
+                window.__surfkitMissingTables.pulse_spins = true;
+              }
+            } else if (Array.isArray(data)) {
+              spinRows = data.sort((a, b) => {
+                const ta = new Date(a.spun_at || a.created_at || 0).getTime();
+                const tb = new Date(b.spun_at || b.created_at || 0).getTime();
+                return tb - ta;
+              });
+            }
+          } catch (e) {
+            console.warn('Error querying pulse_spins:', e);
           }
-        } catch (e) {
-          console.warn('Error querying pulse_spins:', e);
         }
 
         // 4. Payouts (Canonical Single Source of Truth: 'payout_requests')
@@ -7633,7 +7682,7 @@ document.addEventListener('DOMContentLoaded', () => {
           // SHA-256 isn't standard MD5, but Gravatar also accepts a direct email hash
           // For true MD5 we use a simple pure-JS implementation below
           const md5hash = md5(e);
-          const url = `https://www.gravatar.com/avatar/${md5hash}?s=${size}&d=404`;
+          const url = `https://www.gravatar.com/avatar/${md5hash}?s=${size}&d=identicon`;
           _gravatarCache[e] = url;
           // Update any <img> that still has the old placeholder
           document.querySelectorAll('img[data-gravatar-email]').forEach(img => {
@@ -8477,39 +8526,50 @@ document.addEventListener('DOMContentLoaded', () => {
           state.user.username = state.user.name;
         }
       } else if (extState.isExplicitSignOut && !extState.authUser && currentUser && extBalance === 0 && (!window.__surfkitAuthHydratedAt || (Date.now() - window.__surfkitAuthHydratedAt > 15000))) {
-        // ONLY sign out if the extension explicitly has NO user and 0 balance
-        currentUser = null;
-        window.currentUserEmail = null;
-        state.notifications = [];
-        state.user = {
-          name: 'Guest User',
-          email: '',
-          avatar: null,
-          availableBalance: 0.00,
-          lifetimeEarnings: 0.00,
-          lifetimeImpressions: 0,
-          referralBonus: 0.00,
-          streakDays: 0,
-        surveysCompleted: 0,
-        gamesPlayed: 0,
-        fourHourSpins: 0,
-          apiKey: '',
-          username: 'guest',
-          adIntensity: 2
-        };
-        state.devices = [];
-        state.activityLedger = [];
-        state.payoutHistory = [];
-        state.crewMembers = [];
-        saveState();
-        renderApp();
-        try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
-        if (typeof updatePulseDialUI === 'function') {
-          try { updatePulseDialUI(); } catch (e) {}
+        // Never wipe an active Supabase web session via polling; explicit popup sign-out sends SURFKIT_POPUP_SIGN_OUT.
+        let hasActiveSupaSession = false;
+        try {
+          const rawTok = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+          if (rawTok) {
+            const parsed = JSON.parse(rawTok);
+            const s = (parsed && parsed.currentSession) ? parsed.currentSession : parsed;
+            if (s && s.access_token && s.user) hasActiveSupaSession = true;
+          }
+        } catch (_) {}
+        if (!hasActiveSupaSession) {
+          currentUser = null;
+          window.currentUserEmail = null;
+          state.notifications = [];
+          state.user = {
+            name: 'Guest User',
+            email: '',
+            avatar: null,
+            availableBalance: 0.00,
+            lifetimeEarnings: 0.00,
+            lifetimeImpressions: 0,
+            referralBonus: 0.00,
+            streakDays: 0,
+            surveysCompleted: 0,
+            gamesPlayed: 0,
+            fourHourSpins: 0,
+            apiKey: '',
+            username: 'guest',
+            adIntensity: 2
+          };
+          state.devices = [];
+          state.activityLedger = [];
+          state.payoutHistory = [];
+          state.crewMembers = [];
+          saveState();
+          renderApp();
+          try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
+          if (typeof updatePulseDialUI === 'function') {
+            try { updatePulseDialUI(); } catch (e) {}
+          }
+          try { loadChatHistory(); } catch (_) {}
+          try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
+          showToast('Signed out in sync with Surfkit extension', 'info');
         }
-        try { loadChatHistory(); } catch (_) {}
-        try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
-        showToast('Signed out in sync with Surfkit extension', 'info');
       }
 
       const mappedIntensity = normalizeAdIntensity(extIntensity);
@@ -9785,15 +9845,22 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (_) {}
 
       // 7. If spin, also record to pulse_spins audit table if available
-      if (activityType === 'spin') {
+      if (activityType === 'spin' && !(window.__surfkitMissingTables && window.__surfkitMissingTables.pulse_spins)) {
         try {
-          await _sbc.from('pulse_spins').insert({
+          const { error: psErr } = await _sbc.from('pulse_spins').insert({
             user_id: targetUserId,
             skit_reward: numSkit,
             usd_reward: usdEarned,
             spun_at: nowIso,
             client_context: metadata.client_context || {}
           });
+          if (psErr) {
+            const msg = String(psErr.message || psErr.code || '');
+            if (psErr.code === 'PGRST205' || psErr.code === '42P01' || msg.includes('404')) {
+              window.__surfkitMissingTables = window.__surfkitMissingTables || {};
+              window.__surfkitMissingTables.pulse_spins = true;
+            }
+          }
         } catch (_) {}
       }
 

@@ -816,7 +816,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               expires_at: session.expires_at || null,
               user: targetUser
             };
-            await chrome.storage.local.set({ surfkit_session: tokenData, supabase_session: tokenData });
+            state.isExplicitSignOut = false;
+            await chrome.storage.local.set({ surfkit_session: tokenData, supabase_session: tokenData, isExplicitSignOut: false });
             await SurfkitSupabase.setSession(tokenData);
             setupRealtimeForUser(targetUser.id);
             const fresh = await syncFromSupabase();
