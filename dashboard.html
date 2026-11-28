@@ -3399,55 +3399,45 @@ document.addEventListener('DOMContentLoaded', () => {
     async function verifyGoogleSignInIntent(sessionObj) {
       try {
         const intent = localStorage.getItem('surfkit_google_auth_intent');
-        if (intent !== 'signin') {
-          if (intent) localStorage.removeItem('surfkit_google_auth_intent');
-          return true;
-        }
+        if (intent) localStorage.removeItem('surfkit_google_auth_intent');
         const u = sessionObj && sessionObj.user ? sessionObj.user : sessionObj;
         if (!u || !u.id || !supabaseClient) {
-          localStorage.removeItem('surfkit_google_auth_intent');
           return true;
         }
         let existingProfile = null;
         try {
-          const { data: pById } = await supabaseClient
+          const { data: pById, error: pErr } = await supabaseClient
             .from('profiles')
-            .select('id, email')
+            .select('id')
             .eq('id', u.id)
             .maybeSingle();
-          existingProfile = pById || null;
+          if (!pErr) existingProfile = pById || null;
         } catch (_) {}
-        if (!existingProfile && u.email) {
-          try {
-            const { data: pByEmail } = await supabaseClient
-              .from('profiles')
-              .select('id, email')
-              .ilike('email', String(u.email).trim())
-              .maybeSingle();
-            existingProfile = pByEmail || null;
-          } catch (_) {}
-        }
-        localStorage.removeItem('surfkit_google_auth_intent');
+
+        // Auto-provision profile row via upsert if this is a first-time Google OAuth user
+        // so the auth state stays intact and never triggers an unintended sign-out loop.
         if (!existingProfile) {
-          try { if (supabaseClient && supabaseClient.auth) await supabaseClient.auth.signOut(); } catch (_) {}
-          currentUser = null;
-          window.currentUser = null;
-          window.currentUserEmail = null;
-          try { forwardSessionClearToExtension(); } catch (_) {}
-          state.user.id = '';
-          state.user.email = '';
-          state.user.name = 'Guest User';
-          state.user.username = 'guest';
-          saveState();
-          renderApp();
-          authModalMode = 'signin';
-          applyAuthModalView(null);
           try {
-            const modal = document.getElementById('authModal');
-            if (modal) modal.classList.remove('hidden');
+            const rawPrefix = u.email ? String(u.email).split('@')[0].replace(/[^a-zA-Z0-9_]/g, '').slice(0, 18) : '';
+            const defaultUsername = 'surf_' + (rawPrefix || Math.random().toString(36).substring(2, 7));
+            const displayName = (u.user_metadata && (u.user_metadata.full_name || u.user_metadata.name))
+              || (u.email ? u.email.split('@')[0] : 'Surfkit User');
+            await supabaseClient.from('profiles').upsert({
+              id: u.id,
+              username: defaultUsername,
+              display_name: displayName,
+              available_balance: 0.00,
+              lifetime_earnings: 0.00,
+              lifetime_impressions: 0,
+              daily_earnings: 0.00,
+              daily_impressions: 0,
+              referral_bonus: 0.00,
+              referral_code: 'sk_' + String(u.id).replace(/-/g, '').substring(0, 8),
+              streak_days: 0,
+              selected_gateway: 'paypal',
+              ad_intensity: 2
+            }, { onConflict: 'id' });
           } catch (_) {}
-          showAuthInlineError('Please sign up first — no existing Surfkit account was found for this Google account.');
-          return false;
         }
         return true;
       } catch (_) {
@@ -4307,21 +4297,25 @@ document.addEventListener('DOMContentLoaded', () => {
         // 1. User Profile - Query live profiles table directly by UUID
         let profile = null;
         if (currentUser.id && currentUser.id.includes('-')) {
-          const { data: pData } = await supabaseClient
-            .from('profiles')
-            .select('*')
-            .eq('id', currentUser.id)
-            .maybeSingle();
-          profile = pData;
+          try {
+            const { data: pData, error: pErr } = await supabaseClient
+              .from('profiles')
+              .select('*')
+              .eq('id', currentUser.id)
+              .maybeSingle();
+            if (!pErr && pData) profile = pData;
+          } catch (_) {}
         }
         if (!profile && currentUser.email) {
-          const userPrefix = currentUser.email.split('@')[0];
-          const { data: pData } = await supabaseClient
-            .from('profiles')
-            .select('*')
-            .or(`email.ilike.${currentUser.email},username.eq.${userPrefix}`)
-            .maybeSingle();
-          profile = pData;
+          try {
+            const userPrefix = currentUser.email.split('@')[0];
+            const { data: pData, error: pErr } = await supabaseClient
+              .from('profiles')
+              .select('*')
+              .eq('username', userPrefix)
+              .maybeSingle();
+            if (!pErr && pData) profile = pData;
+          } catch (_) {}
         }
 
         if (profile) {
@@ -4468,40 +4462,50 @@ document.addEventListener('DOMContentLoaded', () => {
           renderApp();
           try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
         } else {
-          const defaultUsername = 'surf_' + (currentUser.email ? currentUser.email.split('@')[0] : Math.random().toString(36).substring(2, 7));
-          const { data: newProf } = await supabaseClient.from('profiles').insert({
-            id: currentUser.id,
-            username: defaultUsername,
-            display_name: currentUser.email ? currentUser.email.split('@')[0] : 'Surfkit User',
-            available_balance: 0.00,
-            lifetime_earnings: 0.00,
-            lifetime_impressions: 0,
-            daily_earnings: 0.00,
-            daily_impressions: 0,
-            referral_bonus: 0.00,
-            referral_code: 'sk_' + Array.from({length: 8}, () => Math.floor(Math.random()*16).toString(16)).join(''),
-            streak_days: 0,
-            selected_gateway: 'paypal',
-            ad_intensity: 2
-          }).select().single();
-          if (newProf) {
-            state.user.name = newProf.display_name || state.user.name;
-            state.user.username = newProf.username || state.user.username;
-            state.user.referralCode = newProf.referral_code || state.user.referralCode;
-          }
+          try {
+            const defaultUsername = 'surf_' + (currentUser.email ? currentUser.email.split('@')[0] : Math.random().toString(36).substring(2, 7));
+            const { data: newProf } = await supabaseClient.from('profiles').upsert({
+              id: currentUser.id,
+              username: defaultUsername,
+              display_name: currentUser.email ? currentUser.email.split('@')[0] : 'Surfkit User',
+              available_balance: 0.00,
+              lifetime_earnings: 0.00,
+              lifetime_impressions: 0,
+              daily_earnings: 0.00,
+              daily_impressions: 0,
+              referral_bonus: 0.00,
+              referral_code: 'sk_' + String(currentUser.id || '').replace(/-/g, '').substring(0, 8),
+              streak_days: 0,
+              selected_gateway: 'paypal',
+              ad_intensity: 2
+            }, { onConflict: 'id' }).select().maybeSingle();
+            if (newProf) {
+              state.user.name = newProf.display_name || state.user.name;
+              state.user.username = newProf.username || state.user.username;
+              state.user.referralCode = newProf.referral_code || state.user.referralCode;
+            }
+          } catch (_) {}
           saveState();
           renderApp();
           try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
         }
 
         // 2. Devices (Dynamic Supabase query - Deduplicated, Active device only)
-        const { data: devRows } = await supabaseClient
-          .from('devices')
-          .select('*')
-          .eq('user_id', currentUser.id)
-          .eq('status', 'active')
-          .order('is_current', { ascending: false })
-          .order('last_active', { ascending: false });
+        let devRows = [];
+        try {
+          const { data: fetchedDevs, error: devErr } = await supabaseClient
+            .from('devices')
+            .select('*')
+            .eq('user_id', currentUser.id)
+            .eq('status', 'active')
+            .order('is_current', { ascending: false })
+            .order('last_active', { ascending: false });
+          if (!devErr && Array.isArray(fetchedDevs)) {
+            devRows = fetchedDevs;
+          }
+        } catch (devCatchErr) {
+          console.warn('Devices table query notice:', devCatchErr);
+        }
 
         const seenNames = new Set();
         const activeDevices = [];
@@ -4558,15 +4562,17 @@ document.addEventListener('DOMContentLoaded', () => {
           ? currentUser.id
           : (state.user?.id && state.user.id.includes('-') ? state.user.id : null);
 
-        try {
-          const { data: reqPayouts } = await supabaseClient
-            .from('payout_requests')
-            .select('*')
-            .eq('user_id', payoutUserId)
-            .order('created_at', { ascending: false });
-          if (reqPayouts && reqPayouts.length > 0) payRows = reqPayouts;
-        } catch (err) {
-          console.warn('Querying payout_requests failed, trying payouts view/table fallback:', err);
+        if (payoutUserId) {
+          try {
+            const { data: reqPayouts, error: payErr } = await supabaseClient
+              .from('payout_requests')
+              .select('*')
+              .eq('user_id', payoutUserId)
+              .order('created_at', { ascending: false });
+            if (!payErr && reqPayouts && reqPayouts.length > 0) payRows = reqPayouts;
+          } catch (err) {
+            console.warn('Querying payout_requests failed, trying payouts view/table fallback:', err);
+          }
         }
 
         if (payRows.length === 0) {
@@ -4607,13 +4613,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 5. Referrals (Crew) - Live Supabase Query (referrals + profiles)
         let crewList = [];
+        let refRows = [];
         try {
-          const { data: refRows } = await supabaseClient
+          const { data: fetchedRefRows, error: refErr } = await supabaseClient
             .from('referrals')
             .select('*')
             .eq('referrer_id', currentUser.id)
             .order('commission_earned', { ascending: false });
-          if (refRows && Array.isArray(refRows)) {
+          if (!refErr && Array.isArray(fetchedRefRows)) {
+            refRows = fetchedRefRows;
             crewList = refRows.map(r => ({
               id: r.id,
               referred_id: r.referred_id,
@@ -4630,17 +4638,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Secondary Query: Check profiles directly where referred_by = currentUser.id
         try {
-          const { data: referredUsers } = await supabaseClient
+          const { data: referredUsers, error: refProfErr } = await supabaseClient
             .from('profiles')
-            .select('id, username, display_name, email, created_at, daily_impressions, last_active_date, available_balance, lifetime_earnings')
+            .select('id, username, display_name, created_at, daily_impressions, last_active_date, available_balance, lifetime_earnings')
             .eq('referred_by', currentUser.id);
 
-          if (referredUsers && Array.isArray(referredUsers)) {
+          if (!refProfErr && referredUsers && Array.isArray(referredUsers)) {
             const existingReferredIds = new Set(crewList.map(c => c.referred_id).filter(Boolean));
             for (const ru of referredUsers) {
               if (!existingReferredIds.has(ru.id)) {
                 existingReferredIds.add(ru.id);
-                let handle = ru.username ? ('@' + ru.username) : (ru.email ? ('@' + ru.email.split('@')[0]) : (ru.display_name ? ('@' + ru.display_name) : '@crew_mate'));
+                let handle = ru.username ? ('@' + ru.username) : (ru.display_name ? ('@' + ru.display_name) : '@crew_mate');
                 const isRecent = ru.last_active_date && (Date.now() - new Date(ru.last_active_date).getTime() < 86400000);
                 // 10% commission of their lifetime earnings if not tracked in referrals
                 const commission = Number(((Number(ru.lifetime_earnings || ru.available_balance || 0)) * 0.10).toFixed(2));
@@ -4662,36 +4670,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
         state.crewMembers = crewList;
 
-        // 6. Notifications - Strictly Filter by Active User Identifier (.eq('user_email', userIdentifier))
-        const userIdentifier = getActiveUserEmail();
+        // 6. Notifications - Safely fetch by user_id first (UUID), falling back to user_email
+        const userIdentifier = typeof getActiveUserEmail === 'function' ? getActiveUserEmail() : null;
         let notifRows = [];
 
-        if (userIdentifier) {
+        if (userIdentifier || (currentUser && currentUser.id)) {
           try {
-            // Core Requirement: filter strictly by .eq('user_email', userIdentifier)
-            const { data: emailRows, error: emailErr } = await supabaseClient
-              .from('notifications')
-              .select('*')
-              .eq('user_email', userIdentifier)
-              .order('created_at', { ascending: false })
-              .limit(25);
-
-            if (!emailErr && Array.isArray(emailRows)) {
-              notifRows = emailRows;
-            } else if (currentUser && currentUser.id) {
-              const { data: idRows } = await supabaseClient
+            let fetchedNotifs = null;
+            if (currentUser && currentUser.id && String(currentUser.id).includes('-')) {
+              const { data: idRows, error: idErr } = await supabaseClient
                 .from('notifications')
                 .select('*')
                 .eq('user_id', currentUser.id)
                 .order('created_at', { ascending: false })
                 .limit(25);
-              if (Array.isArray(idRows)) notifRows = idRows;
+              if (!idErr && Array.isArray(idRows)) {
+                fetchedNotifs = idRows;
+              }
+            }
+            if (!fetchedNotifs && userIdentifier) {
+              const { data: emailRows, error: emailErr } = await supabaseClient
+                .from('notifications')
+                .select('*')
+                .eq('user_email', userIdentifier)
+                .order('created_at', { ascending: false })
+                .limit(25);
+              if (!emailErr && Array.isArray(emailRows)) {
+                fetchedNotifs = emailRows;
+              }
+            }
+            if (Array.isArray(fetchedNotifs)) {
+              notifRows = fetchedNotifs;
             }
           } catch (nErr) {
-            console.warn('Notifications fetch error:', nErr);
+            console.warn('Notifications fetch notice:', nErr);
           }
-        } else {
-          notifRows = [];
         }
 
         state.notifications = (notifRows || []).map(n => ({
@@ -8656,9 +8669,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (fastPollCount >= 10) {
           clearInterval(fastPoll);
           extPollInterval = setInterval(pollExtensionSync, 8000);
-          if (extStatusText && extStatusText.textContent.includes('Connecting')) {
-            updateExtStatusBanner(false, 'balanced', false);
-          }
+          try {
+            const extStatusTextEl = document.querySelector('#ext-status-text');
+            if (extStatusTextEl && extStatusTextEl.textContent && extStatusTextEl.textContent.includes('Connecting')) {
+              updateExtStatusBanner(false, 'balanced', false);
+            }
+          } catch (_) {}
         }
       }, 2000); // 2s fast-poll (was 1.2s) — more stable for MV3 cold starts
 
