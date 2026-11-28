@@ -5764,108 +5764,154 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
+    /**
+     * getActiveUserEmail — safe helper used by renderNotifications, loadDataFromSupabase,
+     * and clearAllNotifications to get the currently authenticated user's email.
+     * Returns null (never throws) when no user is signed in.
+     */
+    function getActiveUserEmail() {
+      try {
+        // 1. Live Supabase currentUser (most authoritative)
+        if (currentUser && currentUser.email) {
+          return String(currentUser.email).trim().toLowerCase();
+        }
+        // 2. window.currentUserEmail (set by handleAuthenticatedSession)
+        if (window.currentUserEmail) {
+          return String(window.currentUserEmail).trim().toLowerCase();
+        }
+        // 3. state.user.email (may be set before currentUser is populated)
+        if (state && state.user && state.user.email && state.user.email !== '') {
+          return String(state.user.email).trim().toLowerCase();
+        }
+        // 4. Fallback: read Supabase JWT from localStorage
+        try {
+          const raw = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+          if (raw) {
+            const p = JSON.parse(raw);
+            const s = (p && p.currentSession) ? p.currentSession : p;
+            const u = (s && s.user) ? s.user : null;
+            if (u && u.email) return String(u.email).trim().toLowerCase();
+          }
+        } catch (_) {}
+        // 5. Fallback: surfkit_session in localStorage (written by forwardSessionToExtension)
+        try {
+          const sk = localStorage.getItem('surfkit_session');
+          if (sk) {
+            const sp = JSON.parse(sk);
+            if (sp && sp.user && sp.user.email) return String(sp.user.email).trim().toLowerCase();
+          }
+        } catch (_) {}
+      } catch (_) {}
+      return null;
+    }
+    window.getActiveUserEmail = getActiveUserEmail;
+
     function renderNotifications() {
-      const list = document.getElementById('notif-list');
-      const badge = document.getElementById('notif-badge');
-      const countEl = document.getElementById('notif-count');
-      const markReadBtn = document.getElementById('notif-mark-read-btn');
-      if (!list) return;
+      try {
+        const list = document.getElementById('notif-list');
+        const badge = document.getElementById('notif-badge');
+        const countEl = document.getElementById('notif-count');
+        const markReadBtn = document.getElementById('notif-mark-read-btn');
+        if (!list) return;
 
-      const userIdentifier = getActiveUserEmail();
+        const userIdentifier = typeof getActiveUserEmail === 'function' ? getActiveUserEmail() : null;
 
-      // 1. Signed-Out / Guest State Protection
-      if (!userIdentifier) {
-        if (badge) {
-          badge.style.display = 'none';
-          badge.classList.add('hidden');
+        // 1. Signed-Out / Guest State Protection
+        if (!userIdentifier) {
+          if (badge) {
+            badge.style.display = 'none';
+            badge.classList.add('hidden');
+          }
+          if (countEl) {
+            countEl.style.display = 'none';
+            countEl.classList.add('hidden');
+          }
+          if (markReadBtn) {
+            markReadBtn.style.display = 'none';
+            markReadBtn.classList.add('hidden');
+          }
+
+          list.innerHTML = `
+            <div class="p-8 text-center flex flex-col items-center justify-center space-y-3">
+              <div class="w-12 h-12 rounded-2xl bg-surf-teal/10 border border-surf-teal/20 flex items-center justify-center text-surf-teal text-xl">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+              </div>
+              <div class="space-y-1">
+                <h5 class="text-xs font-bold text-white tracking-tight">Sign in Required</h5>
+                <p class="text-[11px] text-slate-400 max-w-[220px] leading-relaxed mx-auto">Please sign in to view your account notifications and real-time alerts.</p>
+              </div>
+              <button onclick="openAuthModal()" class="mt-1 px-4 py-1.5 rounded-xl text-xs font-bold bg-surf-teal hover:bg-surf-tealHover text-slate-950 transition-all shadow-glow-teal flex items-center gap-1.5 active:scale-95">
+                <span>Sign In</span>
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
+              </button>
+            </div>
+          `;
+          return;
         }
-        if (countEl) {
-          countEl.style.display = 'none';
-          countEl.classList.add('hidden');
-        }
+
+        // 2. Authenticated State: Enforce user-specific notification isolation
         if (markReadBtn) {
-          markReadBtn.style.display = 'none';
-          markReadBtn.classList.add('hidden');
+          markReadBtn.style.display = '';
+          markReadBtn.classList.remove('hidden');
         }
 
-        list.innerHTML = `
-          <div class="p-8 text-center flex flex-col items-center justify-center space-y-3">
-            <div class="w-12 h-12 rounded-2xl bg-surf-teal/10 border border-surf-teal/20 flex items-center justify-center text-surf-teal text-xl">
-              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-              </svg>
-            </div>
-            <div class="space-y-1">
-              <h5 class="text-xs font-bold text-white tracking-tight">Sign in Required</h5>
-              <p class="text-[11px] text-slate-400 max-w-[220px] leading-relaxed mx-auto">Please sign in to view your account notifications and real-time alerts.</p>
-            </div>
-            <button onclick="openAuthModal()" class="mt-1 px-4 py-1.5 rounded-xl text-xs font-bold bg-surf-teal hover:bg-surf-tealHover text-slate-950 transition-all shadow-glow-teal flex items-center gap-1.5 active:scale-95">
-              <span>Sign In</span>
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
-            </button>
-          </div>
-        `;
-        return;
-      }
+        const userNotifs = ((state && state.notifications) ? state.notifications : []).filter(n => {
+          if (n && n.user_email && String(n.user_email).toLowerCase() !== userIdentifier.toLowerCase()) {
+            return false;
+          }
+          return true;
+        });
 
-      // 2. Authenticated State: Enforce user-specific notification isolation
-      if (markReadBtn) {
-        markReadBtn.style.display = '';
-        markReadBtn.classList.remove('hidden');
-      }
+        const unreadCount = userNotifs.filter(n => n && !n.read).length;
 
-      const userNotifs = (state.notifications || []).filter(n => {
-        if (n.user_email && n.user_email.toLowerCase() !== userIdentifier.toLowerCase()) {
-          return false;
+        if (badge) {
+          if (unreadCount > 0) {
+            badge.style.display = 'block';
+            badge.classList.remove('hidden');
+          } else {
+            badge.style.display = 'none';
+            badge.classList.add('hidden');
+          }
         }
-        return true;
-      });
 
-      const unreadCount = userNotifs.filter(n => !n.read).length;
-
-      if (badge) {
-        if (unreadCount > 0) {
-          badge.style.display = 'block';
-          badge.classList.remove('hidden');
-        } else {
-          badge.style.display = 'none';
-          badge.classList.add('hidden');
+        if (countEl) {
+          countEl.style.display = 'inline-block';
+          countEl.classList.remove('hidden');
+          countEl.textContent = `${unreadCount} New`;
         }
-      }
 
-      if (countEl) {
-        countEl.style.display = 'inline-block';
-        countEl.classList.remove('hidden');
-        countEl.textContent = `${unreadCount} New`;
-      }
-
-      if (userNotifs.length === 0) {
-        list.innerHTML = `
-          <div class="py-10 px-4 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
-            <div class="w-9 h-9 rounded-xl bg-surf-surface border border-surf-border flex items-center justify-center text-slate-500">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
+        if (userNotifs.length === 0) {
+          list.innerHTML = `
+            <div class="py-10 px-4 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
+              <div class="w-9 h-9 rounded-xl bg-surf-surface border border-surf-border flex items-center justify-center text-slate-500">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                </svg>
+              </div>
+              <span class="text-xs font-semibold text-slate-300">No notifications yet</span>
+              <span class="text-[10px] text-slate-500">You're all caught up on your node rewards & cashouts.</span>
             </div>
-            <span class="text-xs font-semibold text-slate-300">No notifications yet</span>
-            <span class="text-[10px] text-slate-500">You're all caught up on your node rewards & cashouts.</span>
-          </div>
-        `;
-        return;
-      }
+          `;
+          return;
+        }
 
-      list.innerHTML = userNotifs.map(n => `
-        <div class="p-3.5 hover:bg-surf-surface/70 transition-colors flex items-start gap-3 ${n.read ? 'opacity-60' : ''}">
-          <div class="w-2 h-2 rounded-full ${n.read ? 'bg-slate-600' : 'bg-surf-teal'} mt-1.5 shrink-0"></div>
-          <div class="flex-1 min-w-0">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-white text-xs">${escapeHtml(n.title || 'Notification')}</span>
-              <span class="text-[10px] text-slate-400">${escapeHtml(n.time || 'Just now')}</span>
+        list.innerHTML = userNotifs.map(n => `
+          <div class="p-3.5 hover:bg-surf-surface/70 transition-colors flex items-start gap-3 ${n.read ? 'opacity-60' : ''}">
+            <div class="w-2 h-2 rounded-full ${n.read ? 'bg-slate-600' : 'bg-surf-teal'} mt-1.5 shrink-0"></div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-white text-xs">${escapeHtml(n.title || 'Notification')}</span>
+                <span class="text-[10px] text-slate-400">${escapeHtml(n.time || 'Just now')}</span>
+              </div>
+              <p class="text-slate-300 text-[11px] mt-0.5 truncate">${escapeHtml(n.message || '')}</p>
             </div>
-            <p class="text-slate-300 text-[11px] mt-0.5 truncate">${escapeHtml(n.message || '')}</p>
           </div>
-        </div>
-      `).join('');
+        `).join('');
+      } catch (err) {
+        console.warn('[Notifications] renderNotifications error:', err);
+      }
     }
 
     async function clearAllNotifications() {
@@ -8190,15 +8236,15 @@ document.addEventListener('DOMContentLoaded', () => {
         crewPoolDescEl.textContent = `${cCount} registered crew member(s)`;
       }
 
-      renderActivityTable();
-      renderPayoutHistoryTable();
-      renderReferralUI();
-      renderDevices();
-      initChart();
-      renderNotifications();
-      validateCashoutForm();
-      renderGeoTierCardMode(normalizeAdIntensity(state.user.adIntensity));
-      evaluateReviewBannerDisplay();
+      try { renderActivityTable(); } catch (_) {}
+      try { renderPayoutHistoryTable(); } catch (_) {}
+      try { renderReferralUI(); } catch (_) {}
+      try { renderDevices(); } catch (_) {}
+      try { initChart(); } catch (_) {}
+      try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
+      try { validateCashoutForm(); } catch (_) {}
+      try { renderGeoTierCardMode(normalizeAdIntensity(state.user.adIntensity)); } catch (_) {}
+      try { evaluateReviewBannerDisplay(); } catch (_) {}
     }
     window.renderApp = renderApp;
     window.loadDataFromSupabase = loadDataFromSupabase;
@@ -8448,8 +8494,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof updatePulseDialUI === 'function') {
           try { updatePulseDialUI(); } catch (e) {}
         }
-        loadChatHistory();
-        renderNotifications();
+        try { loadChatHistory(); } catch (_) {}
+        try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
         showToast('Signed out in sync with Surfkit extension', 'info');
       }
 
