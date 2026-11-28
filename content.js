@@ -704,7 +704,7 @@
         const isTrustedOrigin = event.origin === 'https://surfkit.cloud' || event.origin === window.location.origin;
         if (!isTrustedOrigin) return;
 
-        if (event.data.event === 'SIGNED_IN' && session && (session.access_token || session.user)) {
+        if (session && session.access_token && (event.data.event === 'SIGNED_IN' || event.data.event === 'TOKEN_REFRESHED' || !event.data.event)) {
           cachedDashboardSession = session;
           config.hasAuthUser = Boolean(session.user && session.user.id);
           try {
@@ -723,7 +723,7 @@
             action: 'AUTH_SET_SESSION_TOKENS',
             payload: session
           });
-        } else if (event.data.event === 'SIGNED_OUT') {
+        } else if (event.data.event === 'SIGNED_OUT' || session === null) {
           cachedDashboardSession = null;
           config.hasAuthUser = false;
           try {
@@ -780,7 +780,7 @@
   function syncInitialLocalStorageSession() {
     try {
       if (window.location && (window.location.hostname === 'surfkit.cloud' || window.location.hostname.endsWith('.surfkit.cloud'))) {
-        const rawSupa = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+        const rawSupa = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token') || localStorage.getItem('surfkit_session');
         if (rawSupa) {
           const parsed = JSON.parse(rawSupa);
           const sess = (parsed && parsed.currentSession) ? parsed.currentSession : parsed;

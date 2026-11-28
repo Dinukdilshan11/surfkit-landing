@@ -1242,9 +1242,20 @@
 
       try {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
-          chrome.storage.onChanged.addListener(function (changes, areaName) {
+          chrome.storage.onChanged.addListener(async function (changes, areaName) {
             try {
-              if (areaName === 'local' && changes && (changes.surfkit_session || changes.authUser || changes.supabase_session || changes.isExplicitSignOut)) {
+              if (areaName !== 'local' || !changes) return;
+              if (changes.surfkit_session) {
+                const nextSess = changes.surfkit_session.newValue;
+                if (!nextSess || !nextSess.access_token) {
+                  if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === 'function') {
+                    try { await supabaseClient.auth.signOut(); } catch (_) {}
+                  }
+                  renderPopupAuthState(null);
+                  return;
+                }
+              }
+              if (changes.surfkit_session || changes.authUser || changes.supabase_session || changes.isExplicitSignOut) {
                 syncPopupAuthSession();
                 if (typeof fetchDirectFromSupabase === 'function') fetchDirectFromSupabase();
               }
