@@ -3892,6 +3892,14 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         };
 
+        // ── KEY FIX: persist surfkit_session to localStorage so content.js
+        //    syncInitialLocalStorageSession() picks it up on page load, and so
+        //    popup.html syncPopupAuthSession() can read it via chrome.storage.local
+        //    written by the content script's SURFKIT_AUTH_SYNC listener.
+        try {
+          localStorage.setItem('surfkit_session', JSON.stringify(sessionPayload));
+        } catch (_) {}
+
         try {
           window.postMessage({
             type: 'SURFKIT_AUTH_SESSION_UPDATE',
@@ -3924,12 +3932,17 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         } catch (_) {}
 
+        // ── KEY FIX: write surfkit_session (not just supabase_session) so popup
+        //    syncPopupAuthSession() finds it. Always clear isExplicitSignOut so a
+        //    fresh sign-in is never blocked by a previous sign-out flag.
         try {
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.set === 'function') {
             chrome.storage.local.set({
+              surfkit_session: sessionPayload,
+              supabase_session: sessionPayload,
               authUser: { id: u.id, email: normEmail, name: displayName },
               surfkit_auth_user: { id: u.id, email: normEmail, name: displayName },
-              supabase_session: sessionPayload,
+              supabaseUserId: u.id || null,
               isExplicitSignOut: false
             });
           }
@@ -3948,7 +3961,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function forwardSessionClearToExtension() {
       try {
-        localStorage.removeItem('surfkit_ext_auth_user');
+        // ── KEY FIX: also remove surfkit_session from localStorage so the content
+        //    script's on-load sync and popup don't re-read a stale signed-in token.
+        try { localStorage.removeItem('surfkit_session'); } catch (_) {}
+        try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
         try { window.postMessage({ type: 'SURFKIT_AUTH_SESSION_CLEAR' }, '*'); } catch (_) {}
         try { window.postMessage({ type: 'SURFKIT_USER_SIGNED_OUT' }, '*'); } catch (_) {}
         try {
@@ -3967,13 +3983,14 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         } catch (_) {}
         try {
-          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.set === 'function') {
-            chrome.storage.local.set({
-              authUser: null,
-              surfkit_auth_user: null,
-              supabase_session: null,
-              isExplicitSignOut: true
-            });
+          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            // Remove the surfkit_session key so the popup never reads stale tokens
+            if (typeof chrome.storage.local.remove === 'function') {
+              chrome.storage.local.remove(['surfkit_session', 'supabase_session', 'authUser', 'surfkit_auth_user', 'supabaseUserId']);
+            }
+            if (typeof chrome.storage.local.set === 'function') {
+              chrome.storage.local.set({ isExplicitSignOut: true });
+            }
           }
         } catch (_) {}
         if (typeof sendToExtension === 'function') {
@@ -4004,9 +4021,26 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         if (!supabaseClient || !supabaseClient.auth || window.__supabaseAuthListenerSet__) return;
         window.__supabaseAuthListenerSet__ = true;
-        window.addEventListener('message', (ev) => {
+
+        // ── Listen for session pushed FROM the extension popup via content.js
+        //    (SURFKIT_SET_SESSION_FROM_EXTENSION). This fires when popup signs in
+        //    and content.js relays the session to the dashboard page.
+        window.addEventListener('message', async (ev) => {
           try {
-            if (ev && ev.source === window && ev.data && ev.data.type === 'SURFKIT_POPUP_SIGN_OUT' && currentUser) {
+            if (!ev || !ev.data) return;
+            if (ev.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && ev.data.session && ev.data.session.access_token) {
+              try {
+                const r = await supabaseClient.auth.setSession({
+                  access_token: ev.data.session.access_token,
+                  refresh_token: ev.data.session.refresh_token || ''
+                });
+                if (r && r.data && r.data.session) {
+                  await handleAuthenticatedSession(r.data.session, { closeModal: true, cleanAuthParam: true, forceFetch: true });
+                }
+              } catch (_) {}
+              return;
+            }
+            if (ev.source === window && ev.data.type === 'SURFKIT_POPUP_SIGN_OUT' && currentUser) {
               handleSignOut();
             }
           } catch (_) {}

@@ -810,6 +810,22 @@
             return true;
           }
         }
+        // ── KEY FIX: If the page has no Supabase token yet, check whether the
+        //    extension popup has a saved session and push it TO the dashboard page
+        //    so the user is auto-signed-in after signing in via the popup.
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get(['surfkit_session', 'isExplicitSignOut'], function (st) {
+            try {
+              if (chrome.runtime && chrome.runtime.lastError) return;
+              if (st && !st.isExplicitSignOut && st.surfkit_session && st.surfkit_session.access_token) {
+                window.postMessage({
+                  type: 'SURFKIT_SET_SESSION_FROM_EXTENSION',
+                  session: st.surfkit_session
+                }, '*');
+              }
+            } catch (_) {}
+          });
+        }
       }
     } catch (_) {}
     return false;

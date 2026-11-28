@@ -1084,30 +1084,13 @@
             chrome.storage.local.get(['surfkit_session', 'authUser', 'surfkit_auth_user', 'supabase_session', 'isExplicitSignOut'], async function (st) {
               try {
                 if (chrome.runtime && chrome.runtime.lastError) return;
-                if (st && st.isExplicitSignOut) {
-                  // Even if isExplicitSignOut was set earlier, check if an open surfkit.cloud tab just signed in
-                  queryActiveDashboardSession().then(async function (sess) {
-                    if (sess && sess.user) {
-                      if (sess.access_token && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.setSession === 'function') {
-                        try {
-                          await supabaseClient.auth.setSession({
-                            access_token: sess.access_token,
-                            refresh_token: sess.refresh_token || ''
-                          });
-                        } catch (_) {}
-                      }
-                      try { localStorage.setItem('sb-kpvrewhmnrifsnkgswdt-auth-token', JSON.stringify(sess)); } catch (_) {}
-                      renderPopupAuthState(sess.user);
-                      if (typeof fetchDirectFromSupabase === 'function') fetchDirectFromSupabase();
-                      fetchLiveState();
-                    } else {
-                      renderPopupAuthState(null);
-                    }
-                  }).catch(function () {
-                    renderPopupAuthState(null);
-                  });
-                  return;
-                }
+
+                // ── KEY FIX: Never bail out early on isExplicitSignOut. If a fresh
+                //    sign-in happened, surfkit_session will be present with a valid
+                //    access_token regardless of the stale isExplicitSignOut flag.
+                //    We always try surfkit_session first; only if it's missing AND
+                //    isExplicitSignOut is true do we show the signed-out view.
+
                 const storedSession = (st && st.surfkit_session && (st.surfkit_session.access_token || st.surfkit_session.user))
                   ? st.surfkit_session
                   : ((st && st.supabase_session && (st.supabase_session.access_token || st.supabase_session.user)) ? st.supabase_session : null);
@@ -1128,11 +1111,13 @@
                   : (st && st.authUser && st.authUser.email) ? st.authUser
                   : (st && st.surfkit_auth_user && st.surfkit_auth_user.email) ? st.surfkit_auth_user
                   : null;
+
                 if (user) {
                   renderPopupAuthState(user);
                   if (typeof fetchDirectFromSupabase === 'function') fetchDirectFromSupabase();
                   fetchLiveState();
                 } else {
+                  // No local session — try querying an open dashboard tab
                   queryActiveDashboardSession().then(async function (sess) {
                     if (sess && sess.user) {
                       if (sess.access_token && supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.setSession === 'function') {
@@ -1144,6 +1129,19 @@
                         } catch (_) {}
                       }
                       try { localStorage.setItem('sb-kpvrewhmnrifsnkgswdt-auth-token', JSON.stringify(sess)); } catch (_) {}
+                      // Persist the freshly-discovered session so future opens don't need to query the tab
+                      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                        try {
+                          chrome.storage.local.set({
+                            surfkit_session: sess,
+                            supabase_session: sess,
+                            authUser: sess.user,
+                            surfkit_auth_user: sess.user,
+                            supabaseUserId: (sess.user && sess.user.id) || null,
+                            isExplicitSignOut: false
+                          });
+                        } catch (_) {}
+                      }
                       renderPopupAuthState(sess.user);
                       if (typeof fetchDirectFromSupabase === 'function') fetchDirectFromSupabase();
                       fetchLiveState();
