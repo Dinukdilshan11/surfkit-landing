@@ -766,15 +766,17 @@
 
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
             const st = await chrome.storage.local.get(['surfkit_session', 'authUser', 'surfkit_auth_user', 'userId', 'userEmail', 'supabase_session', 'isExplicitSignOut']);
-            if (!st.isExplicitSignOut) {
-              if (st.surfkit_session?.user?.id) userId = st.surfkit_session.user.id;
-              else if (st.authUser?.id) userId = st.authUser.id;
+            // Always prefer an active surfkit_session if present (never let a stale isExplicitSignOut flag hide a fresh sign-in)
+            if (st.surfkit_session && (st.surfkit_session.access_token || st.surfkit_session.user)) {
+              if (st.surfkit_session.user?.id) userId = st.surfkit_session.user.id;
+              if (st.surfkit_session.user?.email) userEmail = st.surfkit_session.user.email;
+              if (st.surfkit_session.access_token) accessToken = st.surfkit_session.access_token;
+            } else if (!st.isExplicitSignOut) {
+              if (st.authUser?.id) userId = st.authUser.id;
               else if (st.surfkit_auth_user?.id) userId = st.surfkit_auth_user.id;
-              if (st.surfkit_session?.user?.email) userEmail = st.surfkit_session.user.email;
-              else if (st.authUser?.email) userEmail = st.authUser.email;
+              if (st.authUser?.email) userEmail = st.authUser.email;
               else if (st.surfkit_auth_user?.email) userEmail = st.surfkit_auth_user.email;
-              if (st.surfkit_session?.access_token) accessToken = st.surfkit_session.access_token;
-              else if (st.supabase_session?.access_token) accessToken = st.supabase_session.access_token;
+              if (st.supabase_session?.access_token) accessToken = st.supabase_session.access_token;
             }
           }
 
@@ -837,6 +839,18 @@
                   }).catch(() => {});
                 }
 
+                window.__popupDirectBalance = bal;
+                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                  try {
+                    chrome.storage.local.set({
+                      balanceUsd: bal,
+                      tokensEarned: Math.round(bal * 1000),
+                      activeStreakDays: streak,
+                      streakDays: streak,
+                      completedActivities: tasks
+                    });
+                  } catch (_) {}
+                }
                 renderBalance(bal, streak, spinTs, tasks);
               }
             }
@@ -1400,6 +1414,7 @@
             }
             try { localStorage.removeItem('sb-kpvrewhmnrifsnkgswdt-auth-token'); } catch (_) {}
             try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
+            window.__popupDirectBalance = 0;
             popupAuthMode = 'signin';
             renderPopupAuthState(null);
           } catch (_) {}

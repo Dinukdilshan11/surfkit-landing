@@ -4031,8 +4031,12 @@ document.addEventListener('DOMContentLoaded', () => {
                   access_token: ev.data.session.access_token,
                   refresh_token: ev.data.session.refresh_token
                 });
-                if (r && !r.error && r.data && r.data.session) {
-                  await handleAuthenticatedSession(r.data.session, { closeModal: true, cleanAuthParam: true, forceFetch: true });
+                const verified = await supabaseClient.auth.getSession();
+                const activeSess = (verified && verified.data && verified.data.session && verified.data.session.access_token)
+                  ? verified.data.session
+                  : (r && !r.error && r.data && r.data.session && r.data.session.access_token ? r.data.session : null);
+                if (activeSess) {
+                  await handleAuthenticatedSession(activeSess, { closeModal: true, cleanAuthParam: true, forceFetch: true });
                 }
               } catch (_) {}
               return;
@@ -4249,6 +4253,8 @@ document.addEventListener('DOMContentLoaded', () => {
     async function syncCurrentDeviceSession() {
       if (!supabaseClient || !currentUser || !currentUser.id) return;
       try {
+        const { data: sessData } = await supabaseClient.auth.getSession();
+        if (!sessData || !sessData.session || !sessData.session.access_token) return;
         window.__surfkitMissingTables = window.__surfkitMissingTables || {};
         if (window.__surfkitMissingTables.devices) return;
         const env = detectClientEnvironment();
@@ -4323,6 +4329,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const runFetch = (async () => {
       try {
+        // Ensure Supabase client has a valid access_token before firing authenticated REST calls
+        try {
+          const { data: sessCheck } = await supabaseClient.auth.getSession();
+          if (!sessCheck || !sessCheck.session || !sessCheck.session.access_token) {
+            return;
+          }
+        } catch (_) {
+          return;
+        }
+
         // Sync active client device session to Supabase
         await syncCurrentDeviceSession();
 
