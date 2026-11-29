@@ -3268,62 +3268,8 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     function loadState() {
-      try {
-        // Never hydrate cached user balances/profile when no auth token is present in localStorage
-        const hasLocalAuthToken = Boolean(
-          localStorage.getItem('surfkit_session') ||
-          localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token')
-        );
-        if (!hasLocalAuthToken) {
-          return JSON.parse(JSON.stringify(INITIAL_STATE));
-        }
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          // Purge stale hardcoded values, mock users, and personal addresses from local cache
-          if (parsed.user) {
-            const uName = String(parsed.user.name || '');
-            const uUser = String(parsed.user.username || '');
-            const uEmail = String(parsed.user.email || '');
-            // Purge only demo seed account (alex.mercer / 4.59) — never purge real user accounts
-            if (parsed.user.availableBalance === 4.59 || parsed.user.lifetimeImpressions === 622 ||
-                uEmail.includes('alex.mercer') || uName === 'Alex Mercer') {
-              parsed.user.name = 'Guest User';
-              parsed.user.username = 'guest';
-              parsed.user.email = '';
-              parsed.user.availableBalance = 0.00;
-              parsed.user.lifetimeEarnings = 0.00;
-              parsed.user.lifetimeImpressions = 0;
-              parsed.user.streakDays = 0;
-            }
-          }
-          if (Array.isArray(parsed.payoutHistory)) {
-            parsed.payoutHistory.forEach(tx => {
-              if (tx && tx.destination && !tx.destination.includes('@') && tx.method === 'PayPal Transfer') {
-                tx.method = 'FaucetPay Transfer';
-              }
-            });
-          }
-          if (Array.isArray(parsed.activityLedger)) {
-            parsed.activityLedger = parsed.activityLedger.filter(item => 
-              item && !String(item.id || '').startsWith('act-seed') && !String(item.method || '').includes('@mate_crypto')
-            );
-          } else {
-            parsed.activityLedger = [];
-          }
-          if (parsed.chartData30d && (!Array.isArray(parsed.chartData30d.labels) || parsed.chartData30d.labels.length !== 30)) {
-            parsed.chartData30d = generateZeroChartData(30);
-          }
-          if (parsed.chartData7d && (!Array.isArray(parsed.chartData7d.labels) || parsed.chartData7d.labels.length !== 7)) {
-            parsed.chartData7d = generateZeroChartData(7);
-          }
-          return Object.assign({}, INITIAL_STATE, parsed, {
-            user: Object.assign({}, INITIAL_STATE.user, parsed.user || {})
-          });
-        }
-      } catch (e) {
-        console.error('Failed to load state from cache', e);
-      }
+      // Never hydrate cached user emails, names, or balances from localStorage.
+      // Live user data is loaded exclusively from Supabase after session verification.
       return JSON.parse(JSON.stringify(INITIAL_STATE));
     }
 
@@ -3736,6 +3682,8 @@ document.addEventListener('DOMContentLoaded', () => {
         state.activityLedger = [];
         state.payoutHistory = [];
         state.crewMembers = [];
+        state.chartData7d = generateZeroChartData(7);
+        state.chartData30d = generateZeroChartData(30);
         state.user = {
           id: nextUserId || '',
           name: nextUserId ? (state?.user?.name || 'Surfkit User') : 'Guest User',
@@ -3878,14 +3826,18 @@ document.addEventListener('DOMContentLoaded', () => {
       window.currentUserId = null;
       window.currentUserEmail = null;
       resetUserScopedStateForAccountSwitch(null);
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      try { localStorage.removeItem('surfkit_session'); } catch (_) {}
+      try { localStorage.removeItem('sb-kpvrewhmnrifsnkgswdt-auth-token'); } catch (_) {}
+      try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
 
       authModalMode = 'signin';
       applyAuthModalView(null);
 
-      saveState();
       closeAuthModal();
       try { if (typeof showToast === 'function') showToast('Signed out of account', 'info'); } catch (_) {}
       try { if (typeof renderApp === 'function') renderApp(); } catch (_) {}
+      try { if (typeof initChart === 'function') initChart(); } catch (_) {}
       try { if (typeof loadChatHistory === 'function') loadChatHistory(); } catch (_) {}
       try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
       // Smooth guest state transition without page redirect
@@ -4329,8 +4281,9 @@ document.addEventListener('DOMContentLoaded', () => {
         window.currentUserId = null;
         window.currentUserEmail = null;
         resetUserScopedStateForAccountSwitch(null);
-        saveState();
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
         try { if (typeof renderApp === 'function') renderApp(); } catch (_) {}
+        try { if (typeof initChart === 'function') initChart(); } catch (_) {}
         try { if (typeof applyAuthModalView === 'function') applyAuthModalView(null); } catch (_) {}
         try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
         return null;
@@ -8492,6 +8445,7 @@ document.addEventListener('DOMContentLoaded', () => {
      */
     function applyExtensionState(extState) {
       if (!extState) return;
+      if (window.__surfkitExplicitSignOut && (!extState.authUser || extState.isExplicitSignOut)) return;
 
       // 1. Capture snapshot BEFORE updates to reliably detect changes
       const prevBal = state.user.availableBalance;
