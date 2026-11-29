@@ -3721,6 +3721,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const sessionObj = sessionOrUser.user ? sessionOrUser : { user };
         resetUserScopedStateForAccountSwitch(user.id);
 
+        window.__surfkitExplicitSignOut = false;
         window.__surfkitAuthHydratedAt = Date.now();
         currentUser = user;
         window.currentUser = user;
@@ -3802,6 +3803,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.handleAuthenticatedSession = handleAuthenticatedSession;
 
     async function handleSignOut() {
+      window.__surfkitExplicitSignOut = true;
       // Bidirectional SSO: Dispatch sign out to Chrome Extension & BroadcastChannel
       try { forwardSessionClearToExtension(); } catch (e) {}
       if (supabaseClient && supabaseClient.auth) {
@@ -4143,6 +4145,10 @@ document.addEventListener('DOMContentLoaded', () => {
               } catch (_) {}
             }
           } else if (event === 'SIGNED_OUT') {
+            // Never wipe an active or extension-synced session unless an explicit sign-out occurred
+            if (!window.__surfkitExplicitSignOut && window.__surfkitAuthHydratedAt && (Date.now() - window.__surfkitAuthHydratedAt) < 5000) {
+              return;
+            }
             currentUser = null;
             window.currentUser = null;
             window.currentUserId = null;
@@ -4154,8 +4160,10 @@ document.addEventListener('DOMContentLoaded', () => {
             try { if (typeof loadChatHistory === 'function') loadChatHistory(); } catch (_) {}
             try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
 
-            // Clear session from extension & BroadcastChannel
-            forwardSessionClearToExtension();
+            // Clear session from extension & BroadcastChannel only on explicit sign-out or when no extension session is pending
+            if (window.__surfkitExplicitSignOut) {
+              forwardSessionClearToExtension();
+            }
           }
         });
       } catch (err) {
@@ -4197,15 +4205,32 @@ document.addEventListener('DOMContentLoaded', () => {
         const { data: userData, error: userErr } = await supabaseClient.auth.getUser();
         let authUser = (!userErr && userData && userData.user) ? userData.user : (activeSession ? activeSession.user : null);
 
-        // Direct synchronous fallback from localStorage JWT / extension cache if getSession in flight
-        if (!authUser) {
+        // Direct synchronous fallback from localStorage JWT / surfkit_session if getSession was null
+        if (!activeSession || !activeSession.access_token) {
           try {
-            const rawToken = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+            const rawToken = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token') || localStorage.getItem('surfkit_session');
             if (rawToken) {
               const p = JSON.parse(rawToken);
-              activeSession = p.currentSession || p;
-              const u = p.user || (p.currentSession && p.currentSession.user);
-              if (u && u.id && u.email) authUser = u;
+              const candidate = p.currentSession || p;
+              if (candidate && candidate.access_token && candidate.refresh_token && typeof supabaseClient.auth.setSession === 'function') {
+                try {
+                  const restored = await supabaseClient.auth.setSession({
+                    access_token: candidate.access_token,
+                    refresh_token: candidate.refresh_token
+                  });
+                  if (restored && !restored.error && restored.data && restored.data.session) {
+                    activeSession = restored.data.session;
+                    authUser = restored.data.session.user || authUser;
+                  }
+                } catch (_) {}
+              }
+              if (!authUser) {
+                const u = p.user || (p.currentSession && p.currentSession.user);
+                if (u && u.id && u.email) {
+                  authUser = u;
+                  activeSession = activeSession || candidate;
+                }
+              }
             }
           } catch (_) {}
         }
@@ -8851,24 +8876,28 @@ document.addEventListener('DOMContentLoaded', () => {
         let sourceName = '';
 
         // ── Method 1: Supabase Edge Function Proxy (Server-side, zero CORS restriction) ──
-        try {
-          const proxyEndpoint = `${OFFERWALL_CONFIG.postbackUrl}?action=surveys&user_id=${encodeURIComponent(userId)}`;
-          const proxyResp = await fetch(proxyEndpoint, {
-            method: 'GET',
-            headers: { 'Accept': 'application/json' },
-            signal: AbortSignal.timeout(6000)
-          });
-          if (proxyResp.ok) {
-            const json = await proxyResp.json();
-            const list = json.surveys || json.offers || json.data || (Array.isArray(json) ? json : []);
-            if (Array.isArray(list) && list.length > 0) {
-              rawOffers = list.map(s => ({ ...s, _provider: 'cpx' }));
-              sourceName = 'CPX Research Edge Proxy';
-              console.log(`[CPX Research] Loaded ${rawOffers.length} live surveys via Edge Proxy`);
+        let skipEdgeProxy = false;
+        try { skipEdgeProxy = sessionStorage.getItem('surfkit_skip_offerwall_proxy') === '1'; } catch (_) {}
+        if (!skipEdgeProxy) {
+          try {
+            const proxyEndpoint = `${OFFERWALL_CONFIG.postbackUrl}?action=surveys&user_id=${encodeURIComponent(userId)}`;
+            const proxyResp = await fetch(proxyEndpoint, {
+              method: 'GET',
+              headers: { 'Accept': 'application/json' },
+              signal: AbortSignal.timeout(4000)
+            });
+            if (proxyResp.status === 404) {
+              try { sessionStorage.setItem('surfkit_skip_offerwall_proxy', '1'); } catch (_) {}
+            } else if (proxyResp.ok) {
+              const json = await proxyResp.json();
+              const list = json.surveys || json.offers || json.data || (Array.isArray(json) ? json : []);
+              if (Array.isArray(list) && list.length > 0) {
+                rawOffers = list.map(s => ({ ...s, _provider: 'cpx' }));
+                sourceName = 'CPX Research Edge Proxy';
+                console.log(`[CPX Research] Loaded ${rawOffers.length} live surveys via Edge Proxy`);
+              }
             }
-          }
-        } catch (proxyErr) {
-          console.warn('[CPX Research] Edge Function proxy attempt:', proxyErr.message || proxyErr);
+          } catch (_) {}
         }
 
         // ── Method 2: Direct browser fetch to live CPX API ──
@@ -8878,7 +8907,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const resp = await fetch(directUrl, {
               method: 'GET',
               headers: { 'Accept': 'application/json' },
-              signal: AbortSignal.timeout(5000)
+              signal: AbortSignal.timeout(4000)
             });
             if (resp.ok) {
               const json = await resp.json();
@@ -8889,9 +8918,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.log(`[CPX Research] Loaded ${rawOffers.length} live surveys via Direct API`);
               }
             }
-          } catch (directErr) {
-            console.warn('[CPX Research] Direct fetch CORS restricted, trying CORS bridge:', directErr.message || directErr);
-          }
+          } catch (_) {}
         }
 
         // ── Method 3: Public CORS Bridge for Browser Clients ──
@@ -8899,7 +8926,7 @@ document.addEventListener('DOMContentLoaded', () => {
           try {
             const targetUrl = `${OFFERWALL_CONFIG.cpxApiUrl}?app_id=${cpxAppId}&ext_user_id=${encodeURIComponent(userId)}&output_method=api`;
             const bridgeUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
-            const bridgeResp = await fetch(bridgeUrl, { signal: AbortSignal.timeout(6000) });
+            const bridgeResp = await fetch(bridgeUrl, { signal: AbortSignal.timeout(3500) });
             if (bridgeResp.ok) {
               const json = await bridgeResp.json();
               const list = json.surveys || json.offers || json.data || (Array.isArray(json) ? json : []);
@@ -8909,9 +8936,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.log(`[CPX Research] Loaded ${rawOffers.length} live surveys via CORS Bridge`);
               }
             }
-          } catch (bridgeErr) {
-            console.warn('[CPX Research] CORS bridge attempt:', bridgeErr.message || bridgeErr);
-          }
+          } catch (_) {}
         }
 
         // ── Method 4: Dynamic CPX Research Opportunities (Always uses real App ID 37856) ──
