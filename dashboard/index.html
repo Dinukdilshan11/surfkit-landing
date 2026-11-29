@@ -4262,10 +4262,8 @@ document.addEventListener('DOMContentLoaded', () => {
             try { if (typeof loadChatHistory === 'function') loadChatHistory(); } catch (_) {}
             try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
 
-            // Clear session from extension & BroadcastChannel only on explicit sign-out or when no extension session is pending
-            if (window.__surfkitExplicitSignOut) {
-              forwardSessionClearToExtension();
-            }
+            // Clear session from extension & BroadcastChannel when transitioning to signed-out state
+            forwardSessionClearToExtension();
           }
         });
       } catch (err) {
@@ -4295,8 +4293,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Persistent singleton listener: re-hydrates currentUser and continuously syncs to extension
         ensureGlobalAuthSyncListeners();
 
-        // Dynamic verification using supabase.auth.getSession() and getUser()
+        // Dynamic verification: hydrate from localStorage surfkit_session / Supabase token first if getSession() is empty
         let activeSession = null;
+        let restoredFromStorage = false;
         try {
           const { data: sessionData } = await supabaseClient.auth.getSession();
           if (sessionData && sessionData.session) {
@@ -4304,13 +4303,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         } catch (_) {}
 
-        const { data: userData, error: userErr } = await supabaseClient.auth.getUser();
-        let authUser = (!userErr && userData && userData.user) ? userData.user : (activeSession ? activeSession.user : null);
-
-        // Direct synchronous fallback from localStorage JWT / surfkit_session if getSession was null
         if (!activeSession || !activeSession.access_token) {
           try {
-            const rawToken = localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token') || localStorage.getItem('surfkit_session');
+            const rawToken = localStorage.getItem('surfkit_session') || localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
             if (rawToken) {
               const p = JSON.parse(rawToken);
               const candidate = p.currentSession || p;
@@ -4322,47 +4317,44 @@ document.addEventListener('DOMContentLoaded', () => {
                   });
                   if (restored && !restored.error && restored.data && restored.data.session) {
                     activeSession = restored.data.session;
-                    authUser = restored.data.session.user || authUser;
+                    restoredFromStorage = true;
                   }
                 } catch (_) {}
               }
-              if (!authUser) {
-                const u = p.user || (p.currentSession && p.currentSession.user);
-                if (u && u.id && u.email) {
-                  authUser = u;
-                  activeSession = activeSession || candidate;
-                }
-              }
-            }
-          } catch (_) {}
-        }
-        if (!authUser) {
-          try {
-            const extRaw = localStorage.getItem('surfkit_ext_auth_user');
-            if (extRaw) {
-              const eu = JSON.parse(extRaw);
-              if (eu && eu.id && String(eu.id).includes('-')) authUser = eu;
             }
           } catch (_) {}
         }
 
-        if (authUser) {
+        let authUser = activeSession ? activeSession.user : null;
+        if (activeSession && activeSession.access_token) {
+          try {
+            const { data: userData, error: userErr } = await supabaseClient.auth.getUser();
+            if (!userErr && userData && userData.user) {
+              authUser = userData.user;
+            }
+          } catch (_) {}
+        }
+
+        if (authUser && activeSession && activeSession.access_token) {
           const isOAuthPopup = (() => {
             try { return Boolean(window.opener && window.name === 'surfkit_google_oauth'); } catch (_) { return false; }
           })();
           if (!isOAuthPopup) {
             try {
               if (localStorage.getItem('surfkit_google_auth_intent') === 'signin') {
-                const allowed = await verifyGoogleSignInIntent(activeSession || { user: authUser });
+                const allowed = await verifyGoogleSignInIntent(activeSession);
                 if (!allowed) return null;
               }
             } catch (_) {}
           }
-          await handleAuthenticatedSession(activeSession || { user: authUser }, {
+          await handleAuthenticatedSession(activeSession, {
             closeModal: false,
             cleanAuthParam: false,
             skipDataFetch: true
           });
+          if (restoredFromStorage && activeDataUserId !== authUser.id && typeof loadDataFromSupabase === 'function') {
+            await loadDataFromSupabase();
+          }
 
           return currentUser;
         }
@@ -4477,17 +4469,6 @@ document.addEventListener('DOMContentLoaded', () => {
               .from('profiles')
               .select('*')
               .eq('id', currentUser.id)
-              .maybeSingle();
-            if (!pErr && pData) profile = pData;
-          } catch (_) {}
-        }
-        if (!profile && currentUser.email) {
-          try {
-            const userPrefix = currentUser.email.split('@')[0];
-            const { data: pData, error: pErr } = await supabaseClient
-              .from('profiles')
-              .select('*')
-              .eq('username', userPrefix)
               .maybeSingle();
             if (!pErr && pData) profile = pData;
           } catch (_) {}
@@ -4637,29 +4618,7 @@ document.addEventListener('DOMContentLoaded', () => {
           renderApp();
           try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
         } else {
-          try {
-            const defaultUsername = 'surf_' + (currentUser.email ? currentUser.email.split('@')[0] : Math.random().toString(36).substring(2, 7));
-            const { data: newProf } = await supabaseClient.from('profiles').upsert({
-              id: currentUser.id,
-              username: defaultUsername,
-              display_name: currentUser.email ? currentUser.email.split('@')[0] : 'Surfkit User',
-              available_balance: 0.00,
-              lifetime_earnings: 0.00,
-              lifetime_impressions: 0,
-              daily_earnings: 0.00,
-              daily_impressions: 0,
-              referral_bonus: 0.00,
-              referral_code: 'sk_' + String(currentUser.id || '').replace(/-/g, '').substring(0, 8),
-              streak_days: 0,
-              selected_gateway: 'paypal',
-              ad_intensity: 2
-            }, { onConflict: 'id' }).select().maybeSingle();
-            if (newProf) {
-              state.user.name = newProf.display_name || state.user.name;
-              state.user.username = newProf.username || state.user.username;
-              state.user.referralCode = newProf.referral_code || state.user.referralCode;
-            }
-          } catch (_) {}
+          // Do not auto-insert a blank profile on transient read failure; keep current state intact
           saveState();
           renderApp();
           try { if (typeof applyAuthModalView === 'function' && currentUser) applyAuthModalView(currentUser); } catch (_) {}
@@ -6139,13 +6098,13 @@ document.addEventListener('DOMContentLoaded', () => {
           // Strictly isolate update to the active user's notifications by user_email
           const { error: updErr } = await supabaseClient
             .from('notifications')
-            .update({ is_read: true, read: true })
+            .update({ is_read: true })
             .eq('user_email', userIdentifier);
 
           if (updErr && currentUser && currentUser.id) {
             await supabaseClient
               .from('notifications')
-              .update({ is_read: true, read: true })
+              .update({ is_read: true })
               .eq('user_id', currentUser.id);
           }
         } catch (e) {
@@ -6625,40 +6584,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         if (!userUuid) {
-          try {
-            const targetEmail = state.user?.email || currentUser?.email || '';
-            if (targetEmail) {
-              const { data: profByEmail } = await supabaseClient.from('profiles').select('id, available_balance, locked_balance').ilike('email', targetEmail).maybeSingle();
-              if (profByEmail && profByEmail.id) userUuid = profByEmail.id;
-            }
-          } catch (e) {}
-
-          if (!userUuid) {
-            try {
-              const targetUsername = state.user?.username || '';
-              if (targetUsername) {
-                const { data: profByUser } = await supabaseClient.from('profiles').select('id, available_balance, locked_balance').eq('username', targetUsername).maybeSingle();
-                if (profByUser && profByUser.id) userUuid = profByUser.id;
-              }
-            } catch (e) {}
-          }
-
-          if (!userUuid) {
-            try {
-              const { data: firstProf } = await supabaseClient.from('profiles').select('id, available_balance, locked_balance').order('created_at', { ascending: true }).limit(1).maybeSingle();
-              if (firstProf && firstProf.id) userUuid = firstProf.id;
-            } catch (e) {}
-          }
-
-          if (!userUuid) {
-            resetSubmitBtn();
-            showToast('Please sign in to submit a cashout request.', 'error');
-            openAuthModal();
-            return;
-          }
-
-          if (currentUser) currentUser.id = userUuid;
-          if (state.user) state.user.id = userUuid;
+          resetSubmitBtn();
+          showToast('Please sign in to submit a cashout request.', 'error');
+          openAuthModal();
+          return;
         }
 
         const txid = 'PAY-' + Math.floor(100000 + Math.random() * 900000);
@@ -9023,25 +8952,7 @@ document.addEventListener('DOMContentLoaded', () => {
           } catch (_) {}
         }
 
-        // ── Method 3: Public CORS Bridge for Browser Clients ──
-        if (rawOffers.length === 0) {
-          try {
-            const targetUrl = `${OFFERWALL_CONFIG.cpxApiUrl}?app_id=${cpxAppId}&ext_user_id=${encodeURIComponent(userId)}&output_method=api`;
-            const bridgeUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
-            const bridgeResp = await fetch(bridgeUrl, { signal: AbortSignal.timeout(3500) });
-            if (bridgeResp.ok) {
-              const json = await bridgeResp.json();
-              const list = json.surveys || json.offers || json.data || (Array.isArray(json) ? json : []);
-              if (Array.isArray(list) && list.length > 0) {
-                rawOffers = list.map(s => ({ ...s, _provider: 'cpx' }));
-                sourceName = 'CPX CORS Bridge';
-                console.log(`[CPX Research] Loaded ${rawOffers.length} live surveys via CORS Bridge`);
-              }
-            }
-          } catch (_) {}
-        }
-
-        // ── Method 4: Dynamic CPX Research Opportunities (Always uses real App ID 37856) ──
+        // ── Method 3: Dynamic CPX Research Opportunities (Always uses real App ID 37856) ──
         if (rawOffers.length === 0) {
           rawOffers = getLiveCpxSurveyInventory(cpxAppId, userId);
           sourceName = 'CPX Live Feed';
