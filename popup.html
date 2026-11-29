@@ -1227,6 +1227,20 @@
                 if (chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
                   try { chrome.runtime.sendMessage({ action: 'AUTH_SET_SESSION_TOKENS', payload: sess }); } catch (_) {}
                 }
+                if (typeof chrome.tabs !== 'undefined' && typeof chrome.tabs.query === 'function') {
+                  try {
+                    chrome.tabs.query({ url: 'https://surfkit.cloud/*' }, function (tabs) {
+                      try {
+                        if (chrome.runtime && chrome.runtime.lastError) return;
+                        (tabs || []).forEach(function (tab) {
+                          if (tab && tab.id) {
+                            try { chrome.tabs.sendMessage(tab.id, { action: 'AUTH_SET_SESSION_TOKENS', payload: sess }); } catch (_) {}
+                          }
+                        });
+                      } catch (_) {}
+                    });
+                  } catch (_) {}
+                }
                 try { localStorage.setItem('sb-kpvrewhmnrifsnkgswdt-auth-token', JSON.stringify(sess)); } catch (_) {}
                 renderPopupAuthState(user);
                 if (typeof fetchDirectFromSupabase === 'function') fetchDirectFromSupabase();
@@ -1366,6 +1380,20 @@
             }
             if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
               try { chrome.runtime.sendMessage({ action: 'AUTH_SET_SESSION_TOKENS', payload: sess }); } catch (_) {}
+            }
+            if (typeof chrome !== 'undefined' && chrome.tabs && typeof chrome.tabs.query === 'function') {
+              try {
+                chrome.tabs.query({ url: 'https://surfkit.cloud/*' }, function (tabs) {
+                  try {
+                    if (chrome.runtime && chrome.runtime.lastError) return;
+                    (tabs || []).forEach(function (tab) {
+                      if (tab && tab.id) {
+                        try { chrome.tabs.sendMessage(tab.id, { action: 'AUTH_SET_SESSION_TOKENS', payload: sess }); } catch (_) {}
+                      }
+                    });
+                  } catch (_) {}
+                });
+              } catch (_) {}
             }
             if (emailEl) emailEl.value = '';
             if (passEl) passEl.value = '';

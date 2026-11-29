@@ -623,6 +623,26 @@
           break;
         }
 
+        case 'AUTH_SET_SESSION_TOKENS': {
+          if (payload && payload.access_token && payload.refresh_token) {
+            cachedDashboardSession = payload;
+            config.hasAuthUser = Boolean(payload.user && payload.user.id);
+            try {
+              if (window.location && (window.location.hostname === 'surfkit.cloud' || window.location.hostname.endsWith('.surfkit.cloud'))) {
+                try { localStorage.setItem('surfkit_session', JSON.stringify(payload)); } catch (_) {}
+                try {
+                  window.postMessage({
+                    type: 'SURFKIT_SET_SESSION_FROM_EXTENSION',
+                    session: payload
+                  }, window.location.origin || '*');
+                } catch (_) {}
+              }
+            } catch (_) {}
+          }
+          sendResponse({ success: true });
+          break;
+        }
+
         case 'AUTH_SIGN_OUT': {
           cachedDashboardSession = null;
           config.hasAuthUser = false;
@@ -630,8 +650,10 @@
           clearTimersAndAd();
           try {
             if (window.location && (window.location.hostname === 'surfkit.cloud' || window.location.hostname.endsWith('.surfkit.cloud'))) {
+              try { localStorage.removeItem('surfkit_session'); } catch (_) {}
               try { localStorage.removeItem('sb-kpvrewhmnrifsnkgswdt-auth-token'); } catch (_) {}
               try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
+              try { localStorage.removeItem('surfkit_dashboard_state_v1'); } catch (_) {}
               try { window.postMessage({ type: 'SURFKIT_POPUP_SIGN_OUT' }, window.location.origin || '*'); } catch (_) {}
             }
           } catch (_) {}
@@ -689,6 +711,38 @@
         } else if (!scheduleTimer && !activeAdElement) {
           const remainingCooldown = Math.max(0, localCooldownUntil - Date.now());
           scheduleNextAd(Math.max(remainingCooldown, config.intervalMs));
+        }
+      }
+
+      if (changes.isExplicitSignOut && changes.isExplicitSignOut.newValue === true) {
+        cachedDashboardSession = null;
+        try {
+          if (window.location && (window.location.hostname === 'surfkit.cloud' || window.location.hostname.endsWith('.surfkit.cloud'))) {
+            try { localStorage.removeItem('surfkit_session'); } catch (_) {}
+            try { localStorage.removeItem('sb-kpvrewhmnrifsnkgswdt-auth-token'); } catch (_) {}
+            try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
+            try { localStorage.removeItem('surfkit_dashboard_state_v1'); } catch (_) {}
+            try { window.postMessage({ type: 'SURFKIT_POPUP_SIGN_OUT' }, window.location.origin || '*'); } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
+      if (changes.surfkit_session && changes.surfkit_session.newValue && changes.surfkit_session.newValue.access_token && changes.surfkit_session.newValue.refresh_token) {
+        const nextSess = changes.surfkit_session.newValue;
+        const prevToken = cachedDashboardSession && cachedDashboardSession.access_token;
+        if (nextSess.access_token !== prevToken) {
+          cachedDashboardSession = nextSess;
+          try {
+            if (window.location && (window.location.hostname === 'surfkit.cloud' || window.location.hostname.endsWith('.surfkit.cloud'))) {
+              try { localStorage.setItem('surfkit_session', JSON.stringify(nextSess)); } catch (_) {}
+              try {
+                window.postMessage({
+                  type: 'SURFKIT_SET_SESSION_FROM_EXTENSION',
+                  session: nextSess
+                }, window.location.origin || '*');
+              } catch (_) {}
+            }
+          } catch (_) {}
         }
       }
     });

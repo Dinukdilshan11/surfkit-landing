@@ -4057,12 +4057,16 @@ document.addEventListener('DOMContentLoaded', () => {
                   : (r && !r.error && r.data && r.data.session && r.data.session.access_token ? r.data.session : null);
                 if (activeSess) {
                   await handleAuthenticatedSession(activeSess, { closeModal: true, cleanAuthParam: true, forceFetch: true });
+                  if (verified && verified.data && verified.data.session && verified.data.session.access_token) {
+                    try { window.location.reload(); } catch (_) {}
+                  }
                 }
               } catch (_) {}
               return;
             }
-            if (ev.source === window && ev.data.type === 'SURFKIT_POPUP_SIGN_OUT' && currentUser) {
-              handleSignOut();
+            if (ev.source === window && ev.data.type === 'SURFKIT_POPUP_SIGN_OUT') {
+              try { await handleSignOut(); } catch (_) {}
+              try { window.location.reload(); } catch (_) {}
             }
           } catch (_) {}
         });
