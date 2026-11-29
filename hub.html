@@ -3269,6 +3269,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function loadState() {
       try {
+        // Never hydrate cached user balances/profile when no auth token is present in localStorage
+        const hasLocalAuthToken = Boolean(
+          localStorage.getItem('surfkit_session') ||
+          localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token')
+        );
+        if (!hasLocalAuthToken) {
+          return JSON.parse(JSON.stringify(INITIAL_STATE));
+        }
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
@@ -4315,8 +4323,16 @@ document.addEventListener('DOMContentLoaded', () => {
           return currentUser;
         }
 
-        // Unauthenticated guest user: strictly return null (no mock account fallback)
+        // Unauthenticated guest user: reset any stale cached user state and return null
         currentUser = null;
+        window.currentUser = null;
+        window.currentUserId = null;
+        window.currentUserEmail = null;
+        resetUserScopedStateForAccountSwitch(null);
+        saveState();
+        try { if (typeof renderApp === 'function') renderApp(); } catch (_) {}
+        try { if (typeof applyAuthModalView === 'function') applyAuthModalView(null); } catch (_) {}
+        try { if (typeof renderNotifications === 'function') renderNotifications(); } catch (_) {}
         return null;
       } catch (err) {
         console.warn('initSupabaseAuth error:', err);
