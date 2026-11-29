@@ -2603,6 +2603,207 @@
 
 
   <!-- ============================================================ -->
+  <!-- SURFKIT LANDING PAGE AUTH BRIDGE                             -->
+  <!-- Hydrates Supabase session from localStorage / extension,    -->
+  <!-- keeps surfkit_session fresh on token refresh, and broadcasts -->
+  <!-- SURFKIT_AUTH_SYNC to the content script without false       -->
+  <!-- SIGNED_OUT events on unauthenticated initial page loads.    -->
+  <!-- ============================================================ -->
+  <script>
+  (function () {
+    'use strict';
+    var SUPA_URL = 'https://kpvrewhmnrifsnkgswdt.supabase.co';
+    var SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtwdnJld2htbnJpZnNua2dzd2R0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4Mjc4OTQsImV4cCI6MjEwODQwMzg5NH0.HQLPHVNkZ83wQC8dqHINlZ4F7qKR7lML3XQv7tAxX9w';
+    var LS_CANON = 'surfkit_session';
+    var LS_JWT   = 'sb-kpvrewhmnrifsnkgswdt-auth-token';
+
+    // Never dispatch SIGNED_OUT unless the user explicitly clicks Sign Out
+    window.__surfkitLandingExplicitSignOut = false;
+    window.__surfkitLandingAuthListenerSet = window.__surfkitLandingAuthListenerSet || false;
+
+    // Helper: broadcast session to content script without overwriting
+    function broadcastSession(session, event) {
+      try {
+        var origin = (window.location && window.location.origin && window.location.origin !== 'null')
+          ? window.location.origin : '*';
+        window.postMessage({
+          type: 'SURFKIT_AUTH_SYNC',
+          event: event || 'SIGNED_IN',
+          source: 'dashboard',
+          session: session
+        }, origin);
+      } catch (_) {}
+    }
+
+    // Helper: persist session to localStorage
+    function persistSession(session) {
+      if (!session || !session.access_token) return;
+      try {
+        var payload = {
+          access_token:  session.access_token,
+          refresh_token: session.refresh_token || null,
+          expires_at:    session.expires_at   || null,
+          user:          session.user          || null
+        };
+        localStorage.setItem(LS_CANON, JSON.stringify(payload));
+      } catch (_) {}
+    }
+
+    // Helper: get the Supabase CDN client (created lazily once)
+    var _supaLandingClient = null;
+    function getClient() {
+      try {
+        if (_supaLandingClient) return _supaLandingClient;
+        if (window.supabase && typeof window.supabase.createClient === 'function') {
+          _supaLandingClient = window.supabase.createClient(SUPA_URL, SUPA_KEY, {
+            auth: { persistSession: true, autoRefreshToken: true }
+          });
+        }
+      } catch (_) {}
+      return _supaLandingClient;
+    }
+
+    // Hydrate: restore session from localStorage before first getSession() call
+    async function hydrateLandingSession() {
+      var client = getClient();
+      if (!client) return null;
+      try {
+        // Try existing in-memory session first
+        var existing = await client.auth.getSession();
+        if (existing && existing.data && existing.data.session && existing.data.session.access_token) {
+          return existing.data.session;
+        }
+      } catch (_) {}
+      // Restore from localStorage
+      try {
+        var raw = localStorage.getItem(LS_CANON) || localStorage.getItem(LS_JWT);
+        if (raw) {
+          var p = JSON.parse(raw);
+          var candidate = (p && p.currentSession) ? p.currentSession : p;
+          if (candidate && candidate.access_token && candidate.refresh_token) {
+            var r = await client.auth.setSession({
+              access_token:  candidate.access_token,
+              refresh_token: candidate.refresh_token
+            });
+            if (r && !r.error && r.data && r.data.session) {
+              return r.data.session;
+            }
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    // Register onAuthStateChange exactly once
+    async function setupLandingAuthListener() {
+      if (window.__surfkitLandingAuthListenerSet) return;
+      var client = getClient();
+      if (!client) return;
+      window.__surfkitLandingAuthListenerSet = true;
+
+      client.auth.onAuthStateChange(function (event, session) {
+        try {
+          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
+            if (!session || !session.access_token) return; // ignore null-session INITIAL_SESSION
+            persistSession(session);
+            broadcastSession({
+              access_token:  session.access_token,
+              refresh_token: session.refresh_token,
+              expires_at:    session.expires_at,
+              user:          session.user
+            }, event === 'TOKEN_REFRESHED' ? 'TOKEN_REFRESHED' : 'SIGNED_IN');
+          } else if (event === 'SIGNED_OUT') {
+            // ── KEY FIX: Never broadcast SIGNED_OUT on the landing page unless the
+            //    user explicitly clicked a Sign Out button. Supabase fires SIGNED_OUT
+            //    on initial page load when there is no active session, which would
+            //    incorrectly wipe an extension or dashboard session.
+            if (!window.__surfkitLandingExplicitSignOut) return;
+            try { localStorage.removeItem(LS_CANON); } catch (_) {}
+            broadcastSession(null, 'SIGNED_OUT');
+          }
+        } catch (_) {}
+      });
+    }
+
+    // Listen for SURFKIT_EXTENSION_STATE_UPDATE: restore session from extension tokens
+    window.addEventListener('message', async function (ev) {
+      try {
+        if (!ev || !ev.data) return;
+        // Extension pushes its stored session to the landing page
+        if (ev.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && ev.data.session && ev.data.session.access_token && ev.data.session.refresh_token) {
+          var client = getClient();
+          if (!client) return;
+          try {
+            var r = await client.auth.setSession({
+              access_token:  ev.data.session.access_token,
+              refresh_token: ev.data.session.refresh_token
+            });
+            if (r && !r.error && r.data && r.data.session) {
+              persistSession(r.data.session);
+              broadcastSession({
+                access_token:  r.data.session.access_token,
+                refresh_token: r.data.session.refresh_token,
+                expires_at:    r.data.session.expires_at,
+                user:          r.data.session.user
+              }, 'SIGNED_IN');
+            }
+          } catch (_) {}
+          return;
+        }
+        // Extension state update with authUser
+        if (ev.data.type === 'SURFKIT_EXTENSION_STATE_UPDATE') {
+          var d = ev.data.data;
+          if (d && (d.authUser || d.user) && (d.authUser || d.user).email) {
+            // No Supabase setSession here (we only have the user object, not tokens)
+            // Let auth-session.js / navbar detector handle the UI update via postMessage.
+          }
+        }
+      } catch (_) {}
+    });
+
+    // Boot: hydrate session, then setup listener
+    async function boot() {
+      await setupLandingAuthListener();
+      var session = await hydrateLandingSession();
+      if (session && session.access_token && session.user) {
+        persistSession(session);
+        broadcastSession({
+          access_token:  session.access_token,
+          refresh_token: session.refresh_token,
+          expires_at:    session.expires_at,
+          user:          session.user
+        }, 'SIGNED_IN');
+      }
+    }
+
+    // Wait for Supabase CDN to be available (it loads async)
+    function waitForSupabaseAndBoot(tries) {
+      if (tries === undefined) tries = 0;
+      if (window.supabase && typeof window.supabase.createClient === 'function') {
+        boot().catch(function(){});
+      } else if (tries < 20) {
+        setTimeout(function(){ waitForSupabaseAndBoot(tries + 1); }, 150);
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function(){ waitForSupabaseAndBoot(0); });
+    } else {
+      waitForSupabaseAndBoot(0);
+    }
+
+    // Expose sign-out helper for any landing page Sign Out button
+    window.surfkitLandingSignOut = async function () {
+      try {
+        window.__surfkitLandingExplicitSignOut = true;
+        var client = getClient();
+        if (client) await client.auth.signOut();
+      } catch (_) {}
+    };
+  })();
+  </script>
+
+  <!-- ============================================================ -->
   <!-- SURFKIT NAVBAR AUTH DETECTOR                                  -->
   <!-- Dynamically shows Sign In / Dashboard based on session state  -->
   <!-- ============================================================ -->
@@ -2619,6 +2820,7 @@
 
     function applySignedIn() {
       try {
+        window.__surfkitNavSignedIn = true;
         var btn  = getDesktopBtn(),  icon = getDesktopIcon(), text = getDesktopText();
         var mBtn = getMobileBtn(),   mTxt = getMobileText();
         if (btn)  btn.href  = '/dashboard/overview';
@@ -2630,7 +2832,12 @@
     }
 
     function applySignedOut() {
+      // ── KEY FIX: Never revert to Sign In state if the page already received a
+      //    signed-in signal from the extension or Supabase auth bridge. Only revert
+      //    when triggered by an explicit sign-out action (not from fullCheck returning
+      //    null while extension tokens are still valid).
       try {
+        if (window.__surfkitNavSignedIn && !window.__surfkitLandingExplicitSignOut) return;
         var btn  = getDesktopBtn(),  icon = getDesktopIcon(), text = getDesktopText();
         var mBtn = getMobileBtn(),   mTxt = getMobileText();
         if (btn)  btn.href  = '/dashboard/overview?auth=1';
@@ -2652,11 +2859,29 @@
       if (!window.SurfkitAuth) return;
       var session = await window.SurfkitAuth.getActiveSession();
       if (session) applySignedIn();
-      else         applySignedOut();
+      // Do NOT call applySignedOut() here — it only runs in quickCheck path.
+      // applySignedOut in fullCheck would override a valid extension-based signed-in state.
     }
 
     window.addEventListener('message', function (e) {
       if (!e.data) return;
+      if (e.data.type === 'SURFKIT_AUTH_SYNC') {
+        var sess = e.data.session;
+        if (sess && sess.access_token && sess.user && sess.user.email) {
+          if (window.SurfkitAuth && window.SurfkitAuth.setExtensionSession) {
+            window.SurfkitAuth.setExtensionSession(sess.user.email, (sess.user.user_metadata && sess.user.user_metadata.display_name) || '');
+          }
+          applySignedIn();
+        } else if (e.data.event === 'SIGNED_OUT' && e.data.source === 'dashboard') {
+          // Only revert to Sign In on an explicit dashboard sign-out broadcast
+          if (window.SurfkitAuth && window.SurfkitAuth.clearExtensionSession) {
+            window.SurfkitAuth.clearExtensionSession();
+          }
+          window.__surfkitNavSignedIn = false;
+          applySignedOut();
+        }
+        return;
+      }
       if (e.data.type === 'SURFKIT_EXTENSION_STATE_UPDATE') {
         var d = e.data.data;
         if (d && (d.authUser || d.user || d.userEmail)) {
@@ -2674,21 +2899,23 @@
           if (window.SurfkitAuth && window.SurfkitAuth.clearExtensionSession) {
             window.SurfkitAuth.clearExtensionSession();
           }
+          window.__surfkitNavSignedIn = false;
           applySignedOut();
         }
       }
-      if (e.data.type === 'SURFKIT_USER_SIGNED_IN')  applySignedIn();
+      if (e.data.type === 'SURFKIT_USER_SIGNED_IN') applySignedIn();
       if (e.data.type === 'SURFKIT_USER_SIGNED_OUT') {
         if (window.SurfkitAuth && window.SurfkitAuth.clearExtensionSession) {
           window.SurfkitAuth.clearExtensionSession();
         }
+        window.__surfkitNavSignedIn = false;
         applySignedOut();
       }
     });
 
     // Cross-tab storage synchronization
     window.addEventListener('storage', function (e) {
-      if (e.key && (e.key.indexOf('sb-') !== -1 || e.key === 'surfkit_ext_auth_user' || e.key === 'surfkit_dashboard_state_v1')) {
+      if (e.key && (e.key.indexOf('sb-') !== -1 || e.key === 'surfkit_session' || e.key === 'surfkit_ext_auth_user' || e.key === 'surfkit_dashboard_state_v1')) {
         boot();
       }
     });
@@ -2701,9 +2928,12 @@
     });
 
     function boot() {
-      if (quickCheck()) applySignedIn();
-      else              applySignedOut();
+      if (quickCheck()) {
+        applySignedIn();
+      }
+      // fullCheck will confirm and show Sign In only if truly no session exists
       fullCheck().catch(function(){});
+      // Request extension state so SURFKIT_EXTENSION_STATE_UPDATE updates the navbar
       try { window.postMessage({ type: 'SURFKIT_PAGE_GET_STATE' }, '*'); } catch(e) {}
     }
 

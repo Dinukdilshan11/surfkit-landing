@@ -723,7 +723,10 @@
             action: 'AUTH_SET_SESSION_TOKENS',
             payload: session
           });
-        } else if (event.data.event === 'SIGNED_OUT' || session === null) {
+        } else if (event.data.event === 'SIGNED_OUT' && event.data.source === 'dashboard') {
+          // ── KEY FIX: Only treat this as a real sign-out when explicitly flagged by the
+          //    dashboard with source:'dashboard'. Never clear storage on a null-session
+          //    broadcast from the landing page or unauthenticated onAuthStateChange fires.
           cachedDashboardSession = null;
           config.hasAuthUser = false;
           try {

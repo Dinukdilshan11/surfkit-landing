@@ -31,6 +31,7 @@
   var SUPA_URL  = 'https://' + SUPA_REF + '.supabase.co';
   var SUPA_KEY  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtwdnJld2htbnJpZnNua2dzd2R0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4Mjc4OTQsImV4cCI6MjEwODQwMzg5NH0.HQLPHVNkZ83wQC8dqHINlZ4F7qKR7lML3XQv7tAxX9w';
   var LS_JWT    = 'sb-' + SUPA_REF + '-auth-token';  // Supabase v2 JWT key
+  var LS_CANON  = 'surfkit_session';                  // Canonical extension/dashboard session
   var LS_EXT    = 'surfkit_ext_auth_user';            // Extension writes this on sign-in
   var LS_DASH   = 'surfkit_dashboard_state_v1';       // Dashboard state cache (secondary)
 
@@ -45,7 +46,7 @@
   /* ── 1. Fast synchronous: Supabase JWT in localStorage ───────── */
   function checkSupabaseLS() {
     try {
-      var raw = localStorage.getItem(LS_JWT);
+      var raw = localStorage.getItem(LS_CANON) || localStorage.getItem(LS_JWT);
       if (!raw) return null;
       var p = JSON.parse(raw);
       /* Supabase v2 stores flat or nested under currentSession */
@@ -93,9 +94,30 @@
     try {
       if (global.supabase && typeof global.supabase.createClient === 'function') {
         var client = global.supabase.createClient(SUPA_URL, SUPA_KEY);
+        // Restore from canonical localStorage session before calling getSession()
+        try {
+          var rawToken = localStorage.getItem(LS_CANON) || localStorage.getItem(LS_JWT);
+          if (rawToken) {
+            var p = JSON.parse(rawToken);
+            var candidate = (p && p.currentSession) ? p.currentSession : p;
+            if (candidate && candidate.access_token && candidate.refresh_token) {
+              await client.auth.setSession({ access_token: candidate.access_token, refresh_token: candidate.refresh_token });
+            }
+          }
+        } catch (e) {}
         var res = await client.auth.getSession();
         if (res.data && res.data.session && res.data.session.user) {
           var u = res.data.session.user;
+          // Persist rotated tokens back to surfkit_session so they stay fresh
+          try {
+            var rotated = {
+              access_token: res.data.session.access_token,
+              refresh_token: res.data.session.refresh_token,
+              expires_at: res.data.session.expires_at,
+              user: u
+            };
+            localStorage.setItem(LS_CANON, JSON.stringify(rotated));
+          } catch (e) {}
           return {
             id:    u.id || '',
             email: u.email.trim().toLowerCase(),
