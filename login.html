@@ -198,6 +198,16 @@
             <p id="session-email" style="font-size:12px;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></p>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(30,44,74,0.8);">
+          <div style="background:#0F172A;border:1px solid #1E2C4A;border-radius:10px;padding:8px 10px;">
+            <span style="display:block;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:#64748b;">Sync Status</span>
+            <span id="session-sync-status" style="font-size:12px;font-weight:700;color:#34d399;">Dashboard &amp; Extension</span>
+          </div>
+          <div style="background:#0F172A;border:1px solid #1E2C4A;border-radius:10px;padding:8px 10px;">
+            <span style="display:block;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:#64748b;">SKIT Balance</span>
+            <span id="session-skit-balance" style="font-size:12px;font-weight:700;color:#00D2B4;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">0 SKIT</span>
+          </div>
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px;">
@@ -246,7 +256,7 @@
           </div>
         </div>
 
-        <button type="submit" id="signin-btn" class="btn-primary">Sign In</button>
+        <button type="submit" id="signin-btn" class="btn-primary">Sign In with Email</button>
       </form>
 
       <div class="divider">
@@ -469,6 +479,16 @@
           if (nameEl) nameEl.textContent = displayName;
           if (emailEl) emailEl.textContent = email;
           if (avatarEl) avatarEl.textContent = displayName.charAt(0).toUpperCase() || 'S';
+          try {
+            var balEl = document.getElementById('session-skit-balance');
+            if (balEl) {
+              var stRaw = localStorage.getItem('surfkit_dashboard_state_v1');
+              var st = stRaw ? JSON.parse(stRaw) : null;
+              var balUsd = st && st.user && typeof st.user.availableBalance === 'number' ? st.user.availableBalance : 0;
+              var skit = Math.round(balUsd * 1000);
+              balEl.textContent = skit.toLocaleString() + ' SKIT';
+            }
+          } catch (_) {}
           document.title = 'Account Session — Surfkit';
         } else {
           if (activeView) activeView.style.display = 'none';
@@ -579,32 +599,14 @@
 
     async function completeSignInAndRedirect(session) {
       if (!session || !session.user) return;
+      try { localStorage.removeItem('surfkit_google_auth_intent'); } catch (_) {}
       try {
-        var intent = localStorage.getItem('surfkit_google_auth_intent');
-        if (intent === 'signin' && supabaseClient) {
-          var existingProfile = null;
-          try {
-            var r1 = await supabaseClient.from('profiles').select('id').eq('id', session.user.id).maybeSingle();
-            if (r1 && r1.data) existingProfile = r1.data;
-          } catch (_) {}
-          if (!existingProfile && session.user.email) {
-            try {
-              var r2 = await supabaseClient.from('profiles').select('id').ilike('email', String(session.user.email).trim()).maybeSingle();
-              if (r2 && r2.data) existingProfile = r2.data;
-            } catch (_) {}
-          }
-          localStorage.removeItem('surfkit_google_auth_intent');
-          if (!existingProfile) {
-            userInitiatedSignIn = false;
-            try { if (supabaseClient.auth) await supabaseClient.auth.signOut(); } catch (_) {}
-            try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
-            renderAuthState(null);
-            showError('Please sign up first — no existing Surfkit account was found for this Google account.');
-            return;
-          }
-        } else if (intent) {
-          localStorage.removeItem('surfkit_google_auth_intent');
-        }
+        localStorage.setItem('surfkit_session', JSON.stringify({
+          access_token: session.access_token || null,
+          refresh_token: session.refresh_token || null,
+          expires_at: session.expires_at || null,
+          user: session.user
+        }));
       } catch (_) {}
       broadcastSessionToExtension(session);
       try {
@@ -613,6 +615,7 @@
           attributeReferral(session.user.id, pRef, session.user.email).catch(function () {});
         }
       } catch (_) {}
+      renderAuthState(session);
       showSuccess('Signed in! Redirecting to your dashboard…');
       setTimeout(function () {
         navigateToDashboard();
@@ -704,7 +707,24 @@
     }
 
     /* ── Initial Session Check & Auth Listener ── */
-    renderAuthState(null);
+    (function hydrateInitialSession() {
+      try {
+        var raw = localStorage.getItem('surfkit_session') || localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+        if (raw) {
+          var p = JSON.parse(raw);
+          var cand = (p && p.currentSession) ? p.currentSession : p;
+          if (cand && cand.user && cand.user.email && cand.access_token) {
+            renderAuthState(cand);
+          } else {
+            renderAuthState(null);
+          }
+        } else {
+          renderAuthState(null);
+        }
+      } catch (_) {
+        renderAuthState(null);
+      }
+    })();
 
     if (supabaseClient && supabaseClient.auth) {
       try {
@@ -720,18 +740,48 @@
               userInitiatedSignIn = false;
               renderAuthState(null);
             } else if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
-              renderAuthState(session);
+              if (session && session.user) {
+                try {
+                  localStorage.setItem('surfkit_session', JSON.stringify({
+                    access_token: session.access_token || null,
+                    refresh_token: session.refresh_token || null,
+                    expires_at: session.expires_at || null,
+                    user: session.user
+                  }));
+                } catch (_) {}
+                renderAuthState(session);
+              }
             }
           } catch (_) {}
         });
       } catch (_) {}
 
       try {
-        supabaseClient.auth.getSession().then(function (res) {
-          if (res && res.data && res.data.session && res.data.session.user) {
-            renderAuthState(res.data.session);
-          }
-        }).catch(function () {});
+        (async function () {
+          try {
+            var res = await supabaseClient.auth.getSession();
+            if (res && res.data && res.data.session && res.data.session.user) {
+              renderAuthState(res.data.session);
+              return;
+            }
+            var raw = localStorage.getItem('surfkit_session') || localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
+            if (raw) {
+              var p = JSON.parse(raw);
+              var cand = (p && p.currentSession) ? p.currentSession : p;
+              if (cand && cand.access_token && cand.refresh_token && typeof supabaseClient.auth.setSession === 'function') {
+                var r = await supabaseClient.auth.setSession({
+                  access_token: cand.access_token,
+                  refresh_token: cand.refresh_token
+                });
+                if (r && !r.error && r.data && r.data.session && r.data.session.user) {
+                  renderAuthState(r.data.session);
+                  return;
+                }
+              }
+            }
+            renderAuthState(null);
+          } catch (_) {}
+        })();
       } catch (_) {}
     }
 
@@ -752,12 +802,13 @@
             await supabaseClient.auth.signOut();
           }
         } catch (_) {}
+        try { localStorage.removeItem('surfkit_session'); } catch (_) {}
         try { localStorage.removeItem('surfkit_ext_auth_user'); } catch (_) {}
         try { window.postMessage({ type: 'SURFKIT_USER_SIGNED_OUT' }, '*'); } catch (_) {}
         try { window.postMessage({ type: 'SURFKIT_AUTH_SESSION_CLEAR' }, '*'); } catch (_) {}
         try {
           var targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : '*';
-          window.postMessage({ type: 'SURFKIT_AUTH_SYNC', event: 'SIGNED_OUT', session: null }, targetOrigin);
+          window.postMessage({ type: 'SURFKIT_AUTH_SYNC', event: 'SIGNED_OUT', source: 'dashboard', session: null }, targetOrigin);
           if (typeof BroadcastChannel !== 'undefined') {
             var chOut = new BroadcastChannel('surfkit_auth_sync');
             chOut.postMessage({ type: 'AUTH_SIGN_OUT' });
@@ -879,9 +930,22 @@
     }
 
     /* ── Listen for extension sign-in events & cleanup ── */
-    window.addEventListener('message', function (e) {
+    window.addEventListener('message', async function (e) {
       try {
-        if (e && e.data && e.data.type === 'SURFKIT_USER_SIGNED_IN') {
+        if (!e || !e.data) return;
+        if (e.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && e.data.session && e.data.session.access_token && e.data.session.refresh_token) {
+          if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.setSession === 'function') {
+            var r = await supabaseClient.auth.setSession({
+              access_token: e.data.session.access_token,
+              refresh_token: e.data.session.refresh_token
+            });
+            if (r && !r.error && r.data && r.data.session && r.data.session.user) {
+              renderAuthState(r.data.session);
+            }
+          }
+          return;
+        }
+        if (e.data.type === 'SURFKIT_USER_SIGNED_IN') {
           if (userInitiatedSignIn) {
             navigateToDashboard();
           } else if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === 'function') {

@@ -478,7 +478,7 @@
 
         <!-- Right CTA & Chrome Badge -->
         <div class="hidden sm:flex items-center gap-3">
-          <a id="nav-auth-btn" href="/dashboard/overview?auth=1" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-emerald-400 bg-white/5 border border-white/10 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition-all duration-200">
+          <a id="nav-auth-btn" href="/login" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-emerald-400 bg-white/5 border border-white/10 hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-white transition-all duration-200">
             <i id="nav-auth-icon" class="ri-login-box-line text-base text-emerald-400"></i>
             <span id="nav-auth-text">Sign In</span>
           </a>
@@ -2840,10 +2840,10 @@
         if (window.__surfkitNavSignedIn && !window.__surfkitLandingExplicitSignOut) return;
         var btn  = getDesktopBtn(),  icon = getDesktopIcon(), text = getDesktopText();
         var mBtn = getMobileBtn(),   mTxt = getMobileText();
-        if (btn)  btn.href  = '/dashboard/overview?auth=1';
+        if (btn)  btn.href  = '/login';
         if (icon) icon.className = 'ri-login-box-line text-base text-emerald-400';
         if (text) text.textContent = 'Sign In';
-        if (mBtn) mBtn.href = '/dashboard/overview?auth=1';
+        if (mBtn) mBtn.href = '/login';
         if (mTxt) mTxt.textContent = 'Sign In';
       } catch (_) {}
     }
