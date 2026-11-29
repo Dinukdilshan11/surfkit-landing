@@ -3466,16 +3466,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btn2) btn2.disabled = true;
         if (txt2) txt2.textContent = 'Connecting to Google...';
 
-        // --- MAIN-TAB REDIRECT (no popup): Google selects account, redirects back
-        //     to /dashboard/overview where onAuthStateChange picks up the session.
-        const redirectTarget = ((window.location && window.location.origin && window.location.origin !== 'null')
-          ? window.location.origin
-          : 'https://surfkit.cloud') + '/dashboard/overview';
+        const redirectTarget = 'https://surfkit.cloud/dashboard/overview';
         const { data, error } = await supabaseClient.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo: redirectTarget,
-            skipBrowserRedirect: false   // let Supabase redirect the main tab
+            skipBrowserRedirect: true
           }
         });
 
@@ -3485,15 +3481,64 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
 
-        // signInWithOAuth with skipBrowserRedirect:false navigates the page
-        // automatically — but as a belt-and-suspenders fallback, redirect if
-        // the page somehow did not navigate (should not happen).
+        const authUrl = data && data.url ? String(data.url) : '';
+        if (!authUrl) {
+          showAuthInlineError('Could not obtain Google authentication URL. Please try again.');
+          resetGoogleButtons();
+          return;
+        }
+
+        let popup = null;
         try {
-          const authUrl = data && data.url ? String(data.url) : '';
-          if (authUrl && window.location.href.indexOf('accounts.google.com') === -1) {
-            window.location.assign(authUrl);
+          const w = 520;
+          const h = 640;
+          const left = Math.max(0, Math.round(((window.screen && window.screen.width) ? window.screen.width - w : 400) / 2));
+          const top = Math.max(0, Math.round(((window.screen && window.screen.height) ? window.screen.height - h : 200) / 2));
+          popup = window.open(authUrl, 'surfkit_google_oauth', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+        } catch (_) {
+          popup = null;
+        }
+
+        if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+          window.location.href = authUrl;
+          return;
+        }
+
+        if (window.__surfkitDashOAuthTimer) {
+          clearInterval(window.__surfkitDashOAuthTimer);
+          window.__surfkitDashOAuthTimer = null;
+        }
+        window.__surfkitDashOAuthTimer = setInterval(async () => {
+          try {
+            if (!popup || popup.closed) {
+              clearInterval(window.__surfkitDashOAuthTimer);
+              window.__surfkitDashOAuthTimer = null;
+              resetGoogleButtons();
+              if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === 'function') {
+                const sRes = await supabaseClient.auth.getSession();
+                if (sRes && sRes.data && sRes.data.session && sRes.data.session.user) {
+                  await handleAuthenticatedSession(sRes.data.session, {
+                    closeModal: true,
+                    cleanAuthParam: true,
+                    forceFetch: true
+                  });
+                }
+              }
+            }
+          } catch (_) {
+            if (window.__surfkitDashOAuthTimer) {
+              clearInterval(window.__surfkitDashOAuthTimer);
+              window.__surfkitDashOAuthTimer = null;
+            }
+            resetGoogleButtons();
           }
-        } catch (_) {}
+        }, 500);
+        window.addEventListener('beforeunload', () => {
+          if (window.__surfkitDashOAuthTimer) {
+            clearInterval(window.__surfkitDashOAuthTimer);
+            window.__surfkitDashOAuthTimer = null;
+          }
+        }, { once: true });
       } catch (err) {
         showAuthInlineError(err?.message || 'Unexpected error starting Google Sign-In.');
         resetGoogleButtons();

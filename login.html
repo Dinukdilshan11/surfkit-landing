@@ -598,7 +598,7 @@
     }
 
     async function completeSignInAndRedirect(session) {
-      if (!session || !session.user) return;
+      if (!session || !session.user || isNavigating) return;
       try { localStorage.removeItem('surfkit_google_auth_intent'); } catch (_) {}
       try {
         localStorage.setItem('surfkit_session', JSON.stringify({
