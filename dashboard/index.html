@@ -3311,7 +3311,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function resetGoogleButtons() {
       try {
-        window.__surfkitGoogleOAuthInFlight = false;
         const btn1 = document.getElementById('auth-google-btn');
         const txt1 = document.getElementById('auth-google-btn-text');
         const btn2 = document.getElementById('auth-google-signup-btn');
@@ -3402,9 +3401,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function handleGoogleOAuthSignIn(mode) {
-      if (window.__surfkitGoogleOAuthInFlight) return;
       try {
-        window.__surfkitGoogleOAuthInFlight = true;
         const intent = (mode === 'signup' || (mode !== 'signin' && authModalMode === 'signup')) ? 'signup' : 'signin';
         try { localStorage.setItem('surfkit_google_auth_intent', intent); } catch (_) {}
         const btn1 = document.getElementById('auth-google-btn');
@@ -3415,7 +3412,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!supabaseClient || !supabaseClient.auth) {
           showAuthInlineError('Authentication service is unavailable. Please refresh the page.');
-          resetGoogleButtons();
           return;
         }
 
@@ -3424,14 +3420,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btn2) btn2.disabled = true;
         if (txt2) txt2.textContent = 'Connecting to Google...';
 
-        const redirectTarget = (window.location && window.location.origin && window.location.origin !== 'null')
-          ? (window.location.origin + (window.location.pathname || '/dashboard/overview'))
-          : 'https://surfkit.cloud/dashboard/overview';
+        const redirectTarget = ((window.location && window.location.origin && window.location.origin !== 'null')
+          ? window.location.origin
+          : 'https://surfkit.cloud') + '/auth-callback.html';
         const { data, error } = await supabaseClient.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo: redirectTarget,
-            skipBrowserRedirect: true
+            skipBrowserRedirect: true,
+            queryParams: {
+              prompt: 'select_account'
+            }
           }
         });
 
@@ -3454,15 +3453,18 @@ document.addEventListener('DOMContentLoaded', () => {
           const h = 640;
           const left = Math.max(0, Math.round(((window.screen && window.screen.width) ? window.screen.width - w : 400) / 2));
           const top = Math.max(0, Math.round(((window.screen && window.screen.height) ? window.screen.height - h : 200) / 2));
-          popup = window.open(authUrl, 'surfkit_google_oauth', `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+          popup = window.open(authUrl, 'surfkit_google_oauth', `width=${w},height=${h},left=${left},top=${top},scrollbars=yes,resizable=yes`);
         } catch (_) {
           popup = null;
         }
 
         if (!popup || popup.closed || typeof popup.closed === 'undefined') {
-          window.location.href = authUrl;
+          resetGoogleButtons();
+          showAuthInlineError('Popup was blocked by your browser. Please allow popups for surfkit.cloud and try again.');
           return;
         }
+
+        window.__surfkitActiveOAuthPopup = popup;
 
         if (window.__surfkitDashOAuthTimer) {
           clearInterval(window.__surfkitDashOAuthTimer);
@@ -3473,45 +3475,17 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!popup || popup.closed) {
               clearInterval(window.__surfkitDashOAuthTimer);
               window.__surfkitDashOAuthTimer = null;
-              let resolvedSession = null;
-              try {
-                if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === 'function') {
-                  const sRes = await supabaseClient.auth.getSession();
-                  if (sRes && sRes.data && sRes.data.session && sRes.data.session.user) {
-                    resolvedSession = sRes.data.session;
-                  }
-                }
-              } catch (_) {}
-
-              // If popup wrote session to localStorage before closing, hydrate it into this tab's client
-              if (!resolvedSession) {
-                try {
-                  const rawTok = localStorage.getItem('surfkit_session') || localStorage.getItem('sb-kpvrewhmnrifsnkgswdt-auth-token');
-                  if (rawTok) {
-                    const p = JSON.parse(rawTok);
-                    const cand = (p && p.currentSession) ? p.currentSession : p;
-                    if (cand && cand.access_token && cand.refresh_token && typeof supabaseClient.auth.setSession === 'function') {
-                      const restored = await supabaseClient.auth.setSession({
-                        access_token: cand.access_token,
-                        refresh_token: cand.refresh_token
-                      });
-                      if (restored && !restored.error && restored.data && restored.data.session && restored.data.session.user) {
-                        resolvedSession = restored.data.session;
-                      }
-                    }
-                  }
-                } catch (_) {}
-              }
-
+              window.__surfkitActiveOAuthPopup = null;
               resetGoogleButtons();
-              if (resolvedSession && resolvedSession.user) {
-                await handleAuthenticatedSession(resolvedSession, {
-                  closeModal: true,
-                  cleanAuthParam: true,
-                  forceFetch: true
-                });
-              } else if (!currentUser || !currentUser.id) {
-                showAuthInlineError('Google Sign-In was cancelled or did not complete. Please try again.');
+              if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.getSession === 'function') {
+                const sRes = await supabaseClient.auth.getSession();
+                if (sRes && sRes.data && sRes.data.session && sRes.data.session.user) {
+                  await handleAuthenticatedSession(sRes.data.session, {
+                    closeModal: true,
+                    cleanAuthParam: true,
+                    forceFetch: true
+                  });
+                }
               }
             }
           } catch (_) {
@@ -3519,8 +3493,8 @@ document.addEventListener('DOMContentLoaded', () => {
               clearInterval(window.__surfkitDashOAuthTimer);
               window.__surfkitDashOAuthTimer = null;
             }
+            window.__surfkitActiveOAuthPopup = null;
             resetGoogleButtons();
-            showAuthInlineError('Google Sign-In could not be completed. Please try again.');
           }
         }, 500);
         window.addEventListener('beforeunload', () => {
@@ -4074,6 +4048,38 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('message', async (ev) => {
           try {
             if (!ev || !ev.data) return;
+            if (ev.data.type === 'SURFKIT_OAUTH_CALLBACK_SESSION' && ev.data.session && ev.data.session.access_token) {
+              try {
+                if (window.__surfkitDashOAuthTimer) {
+                  clearInterval(window.__surfkitDashOAuthTimer);
+                  window.__surfkitDashOAuthTimer = null;
+                }
+                if (window.__surfkitActiveOAuthPopup && !window.__surfkitActiveOAuthPopup.closed) {
+                  try { window.__surfkitActiveOAuthPopup.close(); } catch (_) {}
+                }
+                window.__surfkitActiveOAuthPopup = null;
+                resetGoogleButtons();
+                const cbSess = ev.data.session;
+                if (cbSess.access_token && cbSess.refresh_token && supabaseClient.auth && typeof supabaseClient.auth.setSession === 'function') {
+                  await supabaseClient.auth.setSession({
+                    access_token: cbSess.access_token,
+                    refresh_token: cbSess.refresh_token
+                  });
+                }
+                const verified = await supabaseClient.auth.getSession();
+                const activeSess = (verified && verified.data && verified.data.session && verified.data.session.access_token)
+                  ? verified.data.session
+                  : cbSess;
+                if (activeSess && (activeSess.user || activeSess.access_token)) {
+                  await handleAuthenticatedSession(activeSess, {
+                    closeModal: true,
+                    cleanAuthParam: true,
+                    forceFetch: true
+                  });
+                }
+              } catch (_) {}
+              return;
+            }
             if (ev.data.type === 'SURFKIT_SET_SESSION_FROM_EXTENSION' && ev.data.session && ev.data.session.access_token && ev.data.session.refresh_token) {
               try {
                 // Never overwrite or re-setSession if the dashboard already holds an active session for this user
@@ -4249,66 +4255,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // Persistent singleton listener: re-hydrates currentUser and continuously syncs to extension
         ensureGlobalAuthSyncListeners();
 
-        // Dynamic verification: handle OAuth callback (?code= / #access_token= / ?error=), then getSession() & localStorage fallback
+        // Dynamic verification: hydrate from localStorage surfkit_session / Supabase token first if getSession() is empty
         let activeSession = null;
         let restoredFromStorage = false;
-        try {
-          const sp = new URLSearchParams(window.location.search || '');
-          const oauthErr = sp.get('error_description') || sp.get('error');
-          if (oauthErr) {
-            try { showAuthInlineError(oauthErr); } catch (_) {}
-            try { if (typeof showToast === 'function') showToast(oauthErr, 'error'); } catch (_) {}
-            sp.delete('error');
-            sp.delete('error_description');
-            sp.delete('error_code');
-            const qs = sp.toString();
-            window.history.replaceState({}, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
-          }
-        } catch (_) {}
-
         try {
           const { data: sessionData } = await supabaseClient.auth.getSession();
           if (sessionData && sessionData.session) {
             activeSession = sessionData.session;
           }
         } catch (_) {}
-
-        // Explicit PKCE code exchange or implicit hash fallback if getSession() did not auto-complete it
-        if (!activeSession || !activeSession.access_token) {
-          try {
-            const sp = new URLSearchParams(window.location.search || '');
-            const authCode = sp.get('code');
-            if (authCode && typeof supabaseClient.auth.exchangeCodeForSession === 'function') {
-              const exRes = await supabaseClient.auth.exchangeCodeForSession(authCode);
-              if (exRes && !exRes.error && exRes.data && exRes.data.session) {
-                activeSession = exRes.data.session;
-                restoredFromStorage = true;
-              }
-              sp.delete('code');
-              const qs = sp.toString();
-              window.history.replaceState({}, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
-            }
-          } catch (_) {}
-        }
-
-        if (!activeSession || !activeSession.access_token) {
-          try {
-            const rawHash = window.location.hash || '';
-            if (rawHash.includes('access_token=')) {
-              const hp = new URLSearchParams(rawHash.replace(/^#/, ''));
-              const hAccess = hp.get('access_token');
-              const hRefresh = hp.get('refresh_token');
-              if (hAccess && hRefresh && typeof supabaseClient.auth.setSession === 'function') {
-                const hRes = await supabaseClient.auth.setSession({ access_token: hAccess, refresh_token: hRefresh });
-                if (hRes && !hRes.error && hRes.data && hRes.data.session) {
-                  activeSession = hRes.data.session;
-                  restoredFromStorage = true;
-                }
-                window.history.replaceState({}, '', window.location.pathname + (window.location.search || ''));
-              }
-            }
-          } catch (_) {}
-        }
 
         if (!activeSession || !activeSession.access_token) {
           try {
