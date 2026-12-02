@@ -2542,9 +2542,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 <!-- GLOBAL RIGHT-SIDE AD COLUMN (Different Ad Per Page & Narrower Width) -->
         <aside id="global-right-ad-col" class="hidden lg:flex flex-col gap-3.5 w-56 xl:w-60 shrink-0 p-3 border-l border-slate-800/50 bg-[#070D19]/40 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto">
-          <!-- Single Static Vertical Banner Container (ExoClick Zone 6118034, 160x600) -->
+          <!-- Single Static Vertical Banner Container (ExoClick Zone 6118226, 160x600) -->
           <div class="surfkit-ad-slot-wrapper w-full flex flex-col items-center justify-center rounded-2xl border border-surf-border/70 bg-surf-surfaceCard/40 p-2.5 transition-all" data-slot-id="global-right-native-1" data-format="vertical-banner">
-            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50" id="ad-slot-global-right-native-1" data-zone-id="6118034">
+            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50" id="ad-slot-global-right-native-1" data-zone-id="6118226">
               <div id="surfkit-right-exoclick-mount" class="w-[160px] min-w-[160px] min-h-[600px] flex items-center justify-center"></div>
             </div>
           </div>
@@ -5484,12 +5484,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Centralized Route-Aware Ad Slot Config across all 6 dashboard views (no mockup fallbacks)
     window.SURFKIT_ROUTE_AD_CONFIG = {
-      overview: { route: '/dashboard/overview',   slotKey: 'overview_sidebar', provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
-      earnhub:  { route: '/dashboard/earn-hub',   slotKey: 'earn_hub_slot',    provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
-      games:    { route: '/dashboard/mini-games', slotKey: 'mini_games_slot',  provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
-      cashout:  { route: '/dashboard/cashout',    slotKey: 'cashout_slot',     provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
-      referral: { route: '/dashboard/referrals',  slotKey: 'referral_slot',    provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
-      account:  { route: '/dashboard/account',    slotKey: 'account_slot',     provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 }
+      overview: { route: '/dashboard/overview',   slotKey: 'overview_sidebar', provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 },
+      earnhub:  { route: '/dashboard/earn-hub',   slotKey: 'earn_hub_slot',    provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 },
+      games:    { route: '/dashboard/mini-games', slotKey: 'mini_games_slot',  provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 },
+      cashout:  { route: '/dashboard/cashout',    slotKey: 'cashout_slot',     provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 },
+      referral: { route: '/dashboard/referrals',  slotKey: 'referral_slot',    provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 },
+      account:  { route: '/dashboard/account',    slotKey: 'account_slot',     provider: 'exoclick', zoneId: '6118226', width: 160, height: 600 }
     };
 
     let _surfkitRightAdTimer = null;
@@ -5600,7 +5600,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const mountEl = document.getElementById('surfkit-right-exoclick-mount');
         if (!slotBox || !mountEl) return;
 
-        const zoneId = String(cfg.zoneId || '6118034');
+        const zoneId = String(cfg.zoneId || '6118226');
         slotBox.setAttribute('data-slot-key', cfg.slotKey);
         slotBox.setAttribute('data-zone-id', zoneId);
 
