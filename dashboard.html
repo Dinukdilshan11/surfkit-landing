@@ -2543,12 +2543,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 <!-- GLOBAL RIGHT-SIDE AD COLUMN (Different Ad Per Page & Narrower Width) -->
         <aside id="global-right-ad-col" class="hidden lg:flex flex-col gap-3.5 w-56 xl:w-60 shrink-0 p-3 border-l border-slate-800/50 bg-[#070D19]/40 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto">
           <!-- Single Static Vertical Banner Container (Route-Aware ExoClick / Fallback Slot) -->
-          <div class="surfkit-ad-slot-wrapper w-full flex flex-col items-center justify-center rounded-2xl border border-surf-border/70 bg-surf-surfaceCard/40 p-2.5 transition-all overflow-hidden" data-slot-id="global-right-native-1" data-format="vertical-banner">
-            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex flex-col items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50 overflow-hidden" id="ad-slot-global-right-native-1" data-slot-key="overview_sidebar" data-zone-id="6118034">
-              <!-- Route-aware ExoClick mount target -->
-              <div id="surfkit-right-exoclick-mount" class="w-full flex items-center justify-center"></div>
+          <div class="surfkit-ad-slot-wrapper w-full flex flex-col items-center justify-center rounded-2xl border border-surf-border/70 bg-surf-surfaceCard/40 p-2.5 transition-all" data-slot-id="global-right-native-1" data-format="vertical-banner">
+            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex flex-col items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50" id="ad-slot-global-right-native-1" data-slot-key="overview_sidebar" data-zone-id="6118034">
+              <!-- Route-aware ExoClick mount target (160x600, no overflow clipping) -->
+              <div id="surfkit-right-exoclick-mount" class="w-[160px] min-w-[160px] min-h-[600px] flex items-center justify-center"></div>
               <!-- Clean Dark-UI Fallback / No-Fill State (shown if blocked or unfilled) -->
-              <div id="surfkit-right-ad-fallback" class="hidden w-full h-full min-h-[600px] p-3.5 flex flex-col items-center justify-between text-center bg-gradient-to-b from-[#0A1120] via-[#080E1C] to-[#0B1424]">
+              <div id="surfkit-right-ad-fallback" class="hidden w-full h-full min-h-[600px] p-3.5 flex flex-col items-center justify-between text-center rounded-xl bg-gradient-to-b from-[#0A1120] via-[#080E1C] to-[#0B1424]">
                 <div class="w-full flex items-center justify-between text-[9px] font-mono uppercase tracking-wider text-slate-500">
                   <span id="surfkit-right-fb-badge">Partner Slot</span>
                   <span id="surfkit-right-fb-slot" class="text-slate-600">#overview</span>
@@ -5607,6 +5607,23 @@ document.addEventListener('DOMContentLoaded', () => {
     let _surfkitRightAdTimer = null;
     let _surfkitRightAdObserver = null;
 
+    function isSurfkitAdDebugEnabled() {
+      try {
+        const h = String(window.location.hostname || '');
+        const q = String(window.location.search || '');
+        return h === 'localhost' || h === '127.0.0.1' || q.indexOf('ad_debug=1') !== -1;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function logExoClickDebug(event, details) {
+      if (!isSurfkitAdDebugEnabled()) return;
+      try {
+        console.debug('[SurfkitExoClick]', event, details || {});
+      } catch (_) {}
+    }
+
     function showRightAdFallback(mountEl, fallbackEl) {
       if (mountEl) mountEl.classList.add('hidden');
       if (fallbackEl) fallbackEl.classList.remove('hidden');
@@ -5622,40 +5639,72 @@ document.addEventListener('DOMContentLoaded', () => {
       const ins = mountEl.querySelector('ins.eas6a97888e2');
       if (!ins) return false;
       if (ins.querySelector('iframe, img, a, div')) return true;
-      return ins.getBoundingClientRect().height > 20;
+      return ins.childElementCount > 0 || ins.innerHTML.trim() !== '';
     }
 
     function ensureExoClickProviderScript(onReady, onFail) {
       try {
+        // Always initialize AdProvider queue BEFORE loading or pushing
+        window.AdProvider = window.AdProvider || [];
         const src = 'https://a.magsrv.com/ad-provider.js';
-        if (window.AdProvider && typeof window.AdProvider.push === 'function' && window.__surfkitExoScriptLoaded) {
+
+        if (window.__surfkitExoScriptLoaded && window.AdProvider && typeof window.AdProvider.push === 'function') {
           onReady();
           return;
         }
-        let existing = document.querySelector('script[src="' + src + '"]');
-        if (existing) {
-          if (window.__surfkitExoScriptFailed) {
-            onFail();
-            return;
-          }
-          existing.addEventListener('load', onReady, { once: true });
-          existing.addEventListener('error', onFail, { once: true });
-          if (window.AdProvider && typeof window.AdProvider.push === 'function') {
-            onReady();
-          }
+        if (window.__surfkitExoScriptFailed) {
+          onFail();
           return;
         }
+
+        window.__surfkitExoCallbacks = window.__surfkitExoCallbacks || [];
+        window.__surfkitExoCallbacks.push({ onReady: onReady, onFail: onFail });
+
+        if (window.__surfkitExoScriptLoading) return;
+
+        const existing = document.querySelector('script[src="' + src + '"]');
+        if (existing) {
+          // If an existing tag already finished loading before our flag was set
+          if (typeof window.AdProvider.push === 'function' && !Array.isArray(window.AdProvider)) {
+            window.__surfkitExoScriptLoaded = true;
+            const cbs = window.__surfkitExoCallbacks.splice(0);
+            cbs.forEach(function(cb) { try { cb.onReady(); } catch (_) {} });
+            return;
+          }
+          window.__surfkitExoScriptLoading = true;
+          existing.addEventListener('load', function() {
+            window.__surfkitExoScriptLoading = false;
+            window.__surfkitExoScriptLoaded = true;
+            const cbs = window.__surfkitExoCallbacks.splice(0);
+            cbs.forEach(function(cb) { try { cb.onReady(); } catch (_) {} });
+          }, { once: true });
+          existing.addEventListener('error', function() {
+            window.__surfkitExoScriptLoading = false;
+            window.__surfkitExoScriptFailed = true;
+            const cbs = window.__surfkitExoCallbacks.splice(0);
+            cbs.forEach(function(cb) { try { cb.onFail(); } catch (_) {} });
+          }, { once: true });
+          return;
+        }
+
+        window.__surfkitExoScriptLoading = true;
         const s = document.createElement('script');
         s.async = true;
         s.type = 'application/javascript';
         s.src = src;
         s.onload = function() {
+          window.__surfkitExoScriptLoading = false;
           window.__surfkitExoScriptLoaded = true;
-          onReady();
+          logExoClickDebug('script_loaded', { hasAdProvider: !!window.AdProvider });
+          const cbs = window.__surfkitExoCallbacks.splice(0);
+          cbs.forEach(function(cb) { try { cb.onReady(); } catch (_) {} });
         };
         s.onerror = function() {
+          window.__surfkitExoScriptLoading = false;
           window.__surfkitExoScriptFailed = true;
-          onFail();
+          logExoClickDebug('script_blocked_or_error', { src: src });
+          const cbs = window.__surfkitExoCallbacks.splice(0);
+          cbs.forEach(function(cb) { try { cb.onFail(); } catch (_) {} });
         };
         (document.head || document.documentElement).appendChild(s);
       } catch (_) {
@@ -5710,18 +5759,23 @@ document.addEventListener('DOMContentLoaded', () => {
         // If this route has no dedicated ExoClick zoneId assigned yet, render its route-specific fallback card cleanly
         if (!cfg.zoneId) {
           showRightAdFallback(mountEl, fallbackEl);
+          logExoClickDebug('route_fallback_only', { tabName: tabName, slotKey: cfg.slotKey });
           return;
         }
 
-        // Mount ExoClick <ins> via DOM APIs (no innerHTML <script> injection)
+        // 1. Initialize AdProvider queue before mount & script load
+        window.AdProvider = window.AdProvider || [];
+
+        // 2. Mount fresh <ins> node in DOM BEFORE pushing { serve: {} }
         showRightAdCreative(mountEl, fallbackEl);
         const ins = document.createElement('ins');
         ins.className = 'eas6a97888e2';
         ins.setAttribute('data-zoneid', String(cfg.zoneId));
         ins.style.display = 'inline-block';
         ins.style.width = (cfg.width || 160) + 'px';
-        ins.style.height = (cfg.height || 600) + 'px';
+        ins.style.minHeight = (cfg.height || 600) + 'px';
         mountEl.appendChild(ins);
+        logExoClickDebug('ins_mounted', { tabName: tabName, zoneId: cfg.zoneId, hasAdProvider: !!window.AdProvider });
 
         if (typeof MutationObserver === 'function') {
           _surfkitRightAdObserver = new MutationObserver(function() {
@@ -5731,21 +5785,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 _surfkitRightAdTimer = null;
               }
               showRightAdCreative(mountEl, fallbackEl);
+              logExoClickDebug('creative_populated', { zoneId: cfg.zoneId, childCount: ins.childElementCount });
             }
           });
           _surfkitRightAdObserver.observe(ins, { childList: true, subtree: true, attributes: true });
         }
 
+        // 3. Load ad-provider.js once & push { serve: {} } only AFTER script load + <ins> mount
         ensureExoClickProviderScript(
           function() {
             try {
               (window.AdProvider = window.AdProvider || []).push({ serve: {} });
+              logExoClickDebug('serve_pushed', { zoneId: cfg.zoneId, scriptLoaded: !!window.__surfkitExoScriptLoaded });
             } catch (_) {
               showRightAdFallback(mountEl, fallbackEl);
               return;
             }
             _surfkitRightAdTimer = setTimeout(function() {
-              if (!hasExoClickCreativeRendered(mountEl)) {
+              const populated = hasExoClickCreativeRendered(mountEl);
+              logExoClickDebug('fill_check_timeout', {
+                zoneId: cfg.zoneId,
+                hasAdProvider: !!window.AdProvider,
+                scriptLoaded: !!window.__surfkitExoScriptLoaded,
+                populated: populated,
+                childCount: ins.childElementCount
+              });
+              if (!populated) {
                 showRightAdFallback(mountEl, fallbackEl);
               }
             }, 2800);
