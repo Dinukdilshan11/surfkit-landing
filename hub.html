@@ -2542,26 +2542,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 <!-- GLOBAL RIGHT-SIDE AD COLUMN (Different Ad Per Page & Narrower Width) -->
         <aside id="global-right-ad-col" class="hidden lg:flex flex-col gap-3.5 w-56 xl:w-60 shrink-0 p-3 border-l border-slate-800/50 bg-[#070D19]/40 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto">
-          <!-- Single Static Vertical Banner Container (Route-Aware ExoClick / Fallback Slot) -->
+          <!-- Single Static Vertical Banner Container (ExoClick Zone 6118034, 160x600) -->
           <div class="surfkit-ad-slot-wrapper w-full flex flex-col items-center justify-center rounded-2xl border border-surf-border/70 bg-surf-surfaceCard/40 p-2.5 transition-all" data-slot-id="global-right-native-1" data-format="vertical-banner">
-            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex flex-col items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50" id="ad-slot-global-right-native-1" data-slot-key="overview_sidebar" data-zone-id="6118034">
-              <!-- Route-aware ExoClick mount target (160x600, no overflow clipping) -->
+            <div class="ad-slot-content relative w-full max-w-[160px] min-h-[600px] mx-auto flex items-center justify-center rounded-xl bg-[#080E1C] border border-surf-border/50" id="ad-slot-global-right-native-1" data-zone-id="6118034">
               <div id="surfkit-right-exoclick-mount" class="w-[160px] min-w-[160px] min-h-[600px] flex items-center justify-center"></div>
-              <!-- Clean Dark-UI Fallback / No-Fill State (shown if blocked or unfilled) -->
-              <div id="surfkit-right-ad-fallback" class="hidden w-full h-full min-h-[600px] p-3.5 flex flex-col items-center justify-between text-center rounded-xl bg-gradient-to-b from-[#0A1120] via-[#080E1C] to-[#0B1424]">
-                <div class="w-full flex items-center justify-between text-[9px] font-mono uppercase tracking-wider text-slate-500">
-                  <span id="surfkit-right-fb-badge">Partner Slot</span>
-                  <span id="surfkit-right-fb-slot" class="text-slate-600">#overview</span>
-                </div>
-                <div class="my-auto space-y-3 flex flex-col items-center">
-                  <div id="surfkit-right-fb-icon" class="w-10 h-10 rounded-xl bg-surf-teal/15 border border-surf-teal/30 flex items-center justify-center text-surf-teal text-lg font-bold">⚡</div>
-                  <div class="space-y-1.5">
-                    <div id="surfkit-right-fb-title" class="text-xs font-bold text-white leading-snug">Surfkit Partner Network</div>
-                    <p id="surfkit-right-fb-desc" class="text-[10px] text-slate-400 leading-relaxed">Verified Web3 &amp; gaming campaigns appear here when active in your region.</p>
-                  </div>
-                </div>
-                <button id="surfkit-right-fb-cta" type="button" onclick="switchTab('earnhub')" class="w-full py-2 px-2.5 rounded-lg bg-surf-teal/15 hover:bg-surf-teal/25 border border-surf-teal/30 text-surf-teal text-[11px] font-bold transition-all">Explore Offers →</button>
-              </div>
             </div>
           </div>
         </aside>
@@ -5498,110 +5482,14 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (_) {}
     }
 
-    // Centralized Route-Aware Ad Slot Config across all 6 dashboard views
+    // Centralized Route-Aware Ad Slot Config across all 6 dashboard views (no mockup fallbacks)
     window.SURFKIT_ROUTE_AD_CONFIG = {
-      overview: {
-        route: '/dashboard/overview',
-        slotKey: 'overview_sidebar',
-        provider: 'exoclick',
-        zoneId: '6118034',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Partner Slot',
-          tag: '#overview',
-          icon: '⚡',
-          title: 'Surfkit Partner Network',
-          desc: 'Verified Web3 & gaming campaigns appear here when active in your region.',
-          ctaText: 'Explore Offers →',
-          ctaTab: 'earnhub'
-        }
-      },
-      earnhub: {
-        route: '/dashboard/earn-hub',
-        slotKey: 'earn_hub_slot',
-        provider: 'exoclick',
-        zoneId: '',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Earn Hub',
-          tag: '#earnhub',
-          icon: '💎',
-          title: 'Boost Quest Yield',
-          desc: 'Complete daily partner surveys & verified tasks to maximize your SKIT multiplier.',
-          ctaText: 'Play Mini Games →',
-          ctaTab: 'games'
-        }
-      },
-      games: {
-        route: '/dashboard/mini-games',
-        slotKey: 'mini_games_slot',
-        provider: 'exoclick',
-        zoneId: '',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Arcade',
-          tag: '#mini-games',
-          icon: '🎮',
-          title: 'Arcade Streak Bonus',
-          desc: 'Play HTML5 mini-games for 3+ minutes to trigger bonus SKIT streak rewards.',
-          ctaText: 'Check Cashout →',
-          ctaTab: 'cashout'
-        }
-      },
-      cashout: {
-        route: '/dashboard/cashout',
-        slotKey: 'cashout_slot',
-        provider: 'exoclick',
-        zoneId: '',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Payouts',
-          tag: '#cashout',
-          icon: '🛡️',
-          title: 'Fast Web3 Payouts',
-          desc: 'Withdraw your earned SKIT securely via supported crypto & micro-wallet rails.',
-          ctaText: 'Invite Crew (+10%) →',
-          ctaTab: 'referral'
-        }
-      },
-      referral: {
-        route: '/dashboard/referrals',
-        slotKey: 'referral_slot',
-        provider: 'exoclick',
-        zoneId: '',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Crew',
-          tag: '#referrals',
-          icon: '🚀',
-          title: '10% Crew Commission',
-          desc: 'Share your referral link to earn lifetime 10% bonus SKIT from active crew members.',
-          ctaText: 'View Overview →',
-          ctaTab: 'overview'
-        }
-      },
-      account: {
-        route: '/dashboard/account',
-        slotKey: 'account_slot',
-        provider: 'exoclick',
-        zoneId: '',
-        width: 160,
-        height: 600,
-        fallback: {
-          badge: 'Devices',
-          tag: '#account',
-          icon: '🔗',
-          title: 'Extension Sync Active',
-          desc: 'Keep your Surfkit Chrome extension connected to sync daily streaks automatically.',
-          ctaText: 'Open Earn Hub →',
-          ctaTab: 'earnhub'
-        }
-      }
+      overview: { route: '/dashboard/overview',   slotKey: 'overview_sidebar', provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
+      earnhub:  { route: '/dashboard/earn-hub',   slotKey: 'earn_hub_slot',    provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
+      games:    { route: '/dashboard/mini-games', slotKey: 'mini_games_slot',  provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
+      cashout:  { route: '/dashboard/cashout',    slotKey: 'cashout_slot',     provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
+      referral: { route: '/dashboard/referrals',  slotKey: 'referral_slot',    provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 },
+      account:  { route: '/dashboard/account',    slotKey: 'account_slot',     provider: 'exoclick', zoneId: '6118034', width: 160, height: 600 }
     };
 
     let _surfkitRightAdTimer = null;
@@ -5622,16 +5510,6 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         console.debug('[SurfkitExoClick]', event, details || {});
       } catch (_) {}
-    }
-
-    function showRightAdFallback(mountEl, fallbackEl) {
-      if (mountEl) mountEl.classList.add('hidden');
-      if (fallbackEl) fallbackEl.classList.remove('hidden');
-    }
-
-    function showRightAdCreative(mountEl, fallbackEl) {
-      if (fallbackEl) fallbackEl.classList.add('hidden');
-      if (mountEl) mountEl.classList.remove('hidden');
     }
 
     function hasExoClickCreativeRendered(mountEl) {
@@ -5720,31 +5598,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const slotBox = document.getElementById('ad-slot-global-right-native-1');
         const mountEl = document.getElementById('surfkit-right-exoclick-mount');
-        const fallbackEl = document.getElementById('surfkit-right-ad-fallback');
-        if (!slotBox || !mountEl || !fallbackEl) return;
+        if (!slotBox || !mountEl) return;
 
+        const zoneId = String(cfg.zoneId || '6118034');
         slotBox.setAttribute('data-slot-key', cfg.slotKey);
-        slotBox.setAttribute('data-zone-id', cfg.zoneId || '');
-
-        // Update route-specific fallback card content
-        const fb = cfg.fallback || {};
-        const badgeEl = document.getElementById('surfkit-right-fb-badge');
-        const tagEl = document.getElementById('surfkit-right-fb-slot');
-        const iconEl = document.getElementById('surfkit-right-fb-icon');
-        const titleEl = document.getElementById('surfkit-right-fb-title');
-        const descEl = document.getElementById('surfkit-right-fb-desc');
-        const ctaEl = document.getElementById('surfkit-right-fb-cta');
-        if (badgeEl && fb.badge) badgeEl.textContent = fb.badge;
-        if (tagEl && fb.tag) tagEl.textContent = fb.tag;
-        if (iconEl && fb.icon) iconEl.textContent = fb.icon;
-        if (titleEl && fb.title) titleEl.textContent = fb.title;
-        if (descEl && fb.desc) descEl.textContent = fb.desc;
-        if (ctaEl && fb.ctaText) {
-          ctaEl.textContent = fb.ctaText;
-          ctaEl.onclick = function() {
-            if (fb.ctaTab && typeof switchTab === 'function') switchTab(fb.ctaTab);
-          };
-        }
+        slotBox.setAttribute('data-zone-id', zoneId);
 
         if (_surfkitRightAdTimer) {
           clearTimeout(_surfkitRightAdTimer);
@@ -5756,26 +5614,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         mountEl.innerHTML = '';
 
-        // If this route has no dedicated ExoClick zoneId assigned yet, render its route-specific fallback card cleanly
-        if (!cfg.zoneId) {
-          showRightAdFallback(mountEl, fallbackEl);
-          logExoClickDebug('route_fallback_only', { tabName: tabName, slotKey: cfg.slotKey });
-          return;
-        }
-
         // 1. Initialize AdProvider queue before mount & script load
         window.AdProvider = window.AdProvider || [];
 
         // 2. Mount fresh <ins> node in DOM BEFORE pushing { serve: {} }
-        showRightAdCreative(mountEl, fallbackEl);
         const ins = document.createElement('ins');
         ins.className = 'eas6a97888e2';
-        ins.setAttribute('data-zoneid', String(cfg.zoneId));
+        ins.setAttribute('data-zoneid', zoneId);
         ins.style.display = 'inline-block';
         ins.style.width = (cfg.width || 160) + 'px';
         ins.style.minHeight = (cfg.height || 600) + 'px';
         mountEl.appendChild(ins);
-        logExoClickDebug('ins_mounted', { tabName: tabName, zoneId: cfg.zoneId, hasAdProvider: !!window.AdProvider });
+        logExoClickDebug('ins_mounted', { tabName: tabName, zoneId: zoneId, hasAdProvider: !!window.AdProvider });
 
         if (typeof MutationObserver === 'function') {
           _surfkitRightAdObserver = new MutationObserver(function() {
@@ -5784,8 +5634,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 clearTimeout(_surfkitRightAdTimer);
                 _surfkitRightAdTimer = null;
               }
-              showRightAdCreative(mountEl, fallbackEl);
-              logExoClickDebug('creative_populated', { zoneId: cfg.zoneId, childCount: ins.childElementCount });
+              logExoClickDebug('creative_populated', { zoneId: zoneId, childCount: ins.childElementCount });
             }
           });
           _surfkitRightAdObserver.observe(ins, { childList: true, subtree: true, attributes: true });
@@ -5796,27 +5645,23 @@ document.addEventListener('DOMContentLoaded', () => {
           function() {
             try {
               (window.AdProvider = window.AdProvider || []).push({ serve: {} });
-              logExoClickDebug('serve_pushed', { zoneId: cfg.zoneId, scriptLoaded: !!window.__surfkitExoScriptLoaded });
+              logExoClickDebug('serve_pushed', { zoneId: zoneId, scriptLoaded: !!window.__surfkitExoScriptLoaded });
             } catch (_) {
-              showRightAdFallback(mountEl, fallbackEl);
               return;
             }
             _surfkitRightAdTimer = setTimeout(function() {
               const populated = hasExoClickCreativeRendered(mountEl);
               logExoClickDebug('fill_check_timeout', {
-                zoneId: cfg.zoneId,
+                zoneId: zoneId,
                 hasAdProvider: !!window.AdProvider,
                 scriptLoaded: !!window.__surfkitExoScriptLoaded,
                 populated: populated,
                 childCount: ins.childElementCount
               });
-              if (!populated) {
-                showRightAdFallback(mountEl, fallbackEl);
-              }
             }, 2800);
           },
           function() {
-            showRightAdFallback(mountEl, fallbackEl);
+            logExoClickDebug('script_unavailable', { zoneId: zoneId });
           }
         );
       } catch (_) {}
